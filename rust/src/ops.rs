@@ -1,4 +1,4 @@
-use crate::http::{enc, request};
+use crate::http::{enc, request, set_cookie};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -10,6 +10,7 @@ const EVENT_GROUP: u64 = 4111519;
 
 pub fn dispatch(op: &str, args: &str) -> String {
     let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+    set_cookie(s(&a, "cookie"));
     let r = match op {
         "games" => games(),
         "checkNew" => check_new(&a),

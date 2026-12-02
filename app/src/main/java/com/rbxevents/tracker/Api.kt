@@ -14,6 +14,8 @@ fun JSONObject.strOrNull(k: String): String? = str(k).ifEmpty { null }
 object Api {
     private suspend fun call(op: String, args: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
+            // Every request carries the session cookie (when logged in); Rust attaches it to all roblox.com calls.
+            if (!args.has("cookie")) args.put("cookie", Repo.cookie() ?: "")
             val out = JSONObject(NativeBridge.call(op, args.toString()))
             if (!out.optBoolean("ok")) throw IOException(out.optString("error", "Unknown error"))
             out

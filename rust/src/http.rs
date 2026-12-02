@@ -4,6 +4,14 @@ use std::time::Duration;
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static CSRF: Mutex<String> = Mutex::new(String::new());
+/// Session cookie for the current call; attached to every request (all worker threads included).
+static COOKIE: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_cookie(c: &str) {
+    if let Ok(mut g) = COOKIE.lock() {
+        *g = c.to_string();
+    }
+}
 
 fn agent() -> &'static ureq::Agent {
     AGENT.get_or_init(|| {
@@ -33,9 +41,11 @@ pub fn request(method: &str, url: &str, cookie: Option<&str>, body: Option<&Valu
     if !url.starts_with("https://") || !url.contains(".roblox.com/") {
         return Err("blocked url".into());
     }
+    let global = COOKIE.lock().map(|g| g.clone()).unwrap_or_default();
+    let cookie: Option<&str> = cookie.filter(|c| !c.is_empty()).or(if global.is_empty() { None } else { Some(global.as_str()) });
     for attempt in 0..2 {
         let mut req = agent().request(method, url);
-        if let Some(c) = cookie.filter(|c| !c.is_empty()) {
+        if let Some(c) = cookie {
             req = req.set("Cookie", &format!(".ROBLOSECURITY={}", c));
         }
         if method != "GET" {

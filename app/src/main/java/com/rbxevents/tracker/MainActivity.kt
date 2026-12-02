@@ -77,7 +77,7 @@ fun AppRoot() {
         when { showLogin -> showLogin = false; showAdd -> showAdd = false; else -> selected = null }
     }
 
-    Box(Modifier.fillMaxSize().background0()) {
+    Surface(Modifier.fillMaxSize(), color = Rbx.Bg, contentColor = Color.White) {
         when {
             showLogin -> LoginScreen(
                 onCookie = { c -> showLogin = false; scope.launch { Repo.login(c) } },
@@ -115,5 +115,3 @@ fun AppRoot() {
         }
     }
 }
-
-private fun Modifier.background0(): Modifier = this.then(Modifier.background(Rbx.Bg))
