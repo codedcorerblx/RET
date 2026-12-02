@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Rbx" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF191B1D</item>
+        <item name="android:colorBackground">#FF191B1D</item>
+    </style>
+</resources>

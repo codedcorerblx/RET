@@ -1,0 +1,67 @@
+use serde_json::Value;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static CSRF: Mutex<String> = Mutex::new(String::new());
+
+fn agent() -> &'static ureq::Agent {
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(15))
+            .user_agent("Mozilla/5.0 (Linux; Android 14) RbxEventTracker/1.0")
+            .build()
+    })
+}
+
+/// Percent-encode a query value.
+pub fn enc(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{:02X}", b));
+        }
+    }
+    o
+}
+
+/// Perform a request. The cookie is only ever attached to URLs we build ourselves
+/// (all *.roblox.com). Handles Roblox's X-CSRF-TOKEN handshake automatically.
+pub fn request(method: &str, url: &str, cookie: Option<&str>, body: Option<&Value>) -> Result<Value, String> {
+    if !url.starts_with("https://") || !url.contains(".roblox.com/") {
+        return Err("blocked url".into());
+    }
+    for attempt in 0..2 {
+        let mut req = agent().request(method, url);
+        if let Some(c) = cookie.filter(|c| !c.is_empty()) {
+            req = req.set("Cookie", &format!(".ROBLOSECURITY={}", c));
+        }
+        if method != "GET" {
+            let t = CSRF.lock().map(|g| g.clone()).unwrap_or_default();
+            if !t.is_empty() {
+                req = req.set("x-csrf-token", &t);
+            }
+        }
+        let res = match body {
+            Some(b) => req.send_json(b),
+            None => req.call(),
+        };
+        match res {
+            Ok(r) => return Ok(r.into_json::<Value>().unwrap_or(Value::Null)),
+            Err(ureq::Error::Status(403, r)) if attempt == 0 => {
+                if let Some(t) = r.header("x-csrf-token") {
+                    if let Ok(mut g) = CSRF.lock() {
+                        *g = t.to_string();
+                    }
+                    continue;
+                }
+                return Err("HTTP 403".into());
+            }
+            Err(ureq::Error::Status(code, _)) => return Err(format!("HTTP {code}")),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("request failed".into())
+}

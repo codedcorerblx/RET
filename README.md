@@ -1,0 +1,22 @@
+# Roblox Event Tracker (Android)
+
+Roblox-styled tracker for the official Roblox event group (4111519).
+
+| Layer | Language | Job |
+|---|---|---|
+| UI, service, notifications | **Kotlin** (Jetpack Compose) | 4 tabs, WebView login, foreground monitor |
+| Keystore cookie vault, JNI bridge | **Java** | AES-256-GCM encrypted `.ROBLOSECURITY`, `NativeBridge` |
+| Networking, JSON, presence/badge/game matching | **Rust** (`rust/`) | parallel fetching via threads, one JNI entry point |
+
+## Build
+Push to GitHub: `.github/workflows/build.yml` compiles Rust for 3 ABIs with `cargo-ndk`, then runs Gradle and uploads `EventTracker.apk` as an artifact (tags `v*` also create a Release).
+Optional repo secrets for a stable signing key: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (otherwise the debug key is used).
+
+Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release`, then open in Android Studio.
+
+## Notes / limits
+- Presence, favorites and badge ownership need login (Roblox returns nothing useful to anonymous presence calls).
+- Roblox has no play-time API: "time in event games" is counted locally while presence is being polled.
+- Presence only reveals the game if the person's privacy allows it; hidden joins show as Online.
+- Intervals have a 30 s floor; checks run in a foreground service (WorkManager can't go below 15 min).
+- Unofficial endpoints can change or rate-limit. Treat the cookie like a password.

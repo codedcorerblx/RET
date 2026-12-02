@@ -1,0 +1,444 @@
+use crate::http::{enc, request};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::thread;
+
+type R = Result<Value, String>;
+
+const EVENT_GROUP: u64 = 4111519;
+
+pub fn dispatch(op: &str, args: &str) -> String {
+    let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+    let r = match op {
+        "games" => games(),
+        "checkNew" => check_new(&a),
+        "userInfo" => user_info(&a),
+        "presence" => presence(&a),
+        "badges" => badges(&a),
+        "favorites" => favorites(&a),
+        "setFavorite" => set_favorite(&a),
+        "members" => members(&a),
+        "lookup" => lookup(&a),
+        "headshots" => Ok(json!(headshots(&ids_of(&a, "ids")))),
+        _ => Err(format!("unknown op {op}")),
+    };
+    match r {
+        Ok(v) => json!({"ok": true, "data": v}).to_string(),
+        Err(e) => json!({"ok": false, "error": e}).to_string(),
+    }
+}
+
+// ---------- helpers ----------
+
+fn s<'a>(a: &'a Value, k: &str) -> &'a str {
+    a[k].as_str().unwrap_or("")
+}
+
+fn ids_of(a: &Value, k: &str) -> Vec<u64> {
+    a[k].as_array()
+        .map(|v| v.iter().filter_map(|x| x.as_u64()).collect())
+        .unwrap_or_default()
+}
+
+fn join(ids: &[u64]) -> String {
+    ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
+fn data_array(v: Result<Value, String>) -> Vec<Value> {
+    v.ok().and_then(|v| v["data"].as_array().cloned()).unwrap_or_default()
+}
+
+/// Run `f` over chunks of `ids` in parallel threads and concatenate the results.
+fn chunked<F>(ids: &[u64], size: usize, f: F) -> Vec<Value>
+where
+    F: Fn(&[u64]) -> Vec<Value> + Sync,
+{
+    thread::scope(|sc| {
+        let f = &f;
+        let hs: Vec<_> = ids.chunks(size).map(|c| sc.spawn(move || f(c))).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+fn headshots(ids: &[u64]) -> HashMap<String, String> {
+    chunked(ids, 100, |c| {
+        data_array(request(
+            "GET",
+            &format!(
+                "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false",
+                join(c)
+            ),
+            None,
+            None,
+        ))
+    })
+    .iter()
+    .filter_map(|t| Some((t["targetId"].as_u64()?.to_string(), t["imageUrl"].as_str()?.to_string())))
+    .collect()
+}
+
+// ---------- games ----------
+
+fn group_games() -> Result<Vec<Value>, String> {
+    let mut all = vec![];
+    let mut cursor = String::new();
+    for _ in 0..20 {
+        let mut url = format!(
+            "https://games.roblox.com/v2/groups/{EVENT_GROUP}/gamesV2?accessFilter=2&limit=100&sortOrder=Desc"
+        );
+        if !cursor.is_empty() {
+            url.push_str("&cursor=");
+            url.push_str(&enc(&cursor));
+        }
+        let v = request("GET", &url, None, None)?;
+        if let Some(d) = v["data"].as_array() {
+            all.extend(d.iter().cloned());
+        }
+        match v["nextPageCursor"].as_str() {
+            Some(c) if !c.is_empty() => cursor = c.to_string(),
+            _ => break,
+        }
+    }
+    Ok(all)
+}
+
+fn games() -> R {
+    let base = group_games()?;
+    let ids: Vec<u64> = base.iter().filter_map(|g| g["id"].as_u64()).collect();
+    let (details, thumbs) = thread::scope(|sc| {
+        let d = sc.spawn(|| {
+            chunked(&ids, 100, |c| {
+                data_array(request(
+                    "GET",
+                    &format!("https://games.roblox.com/v1/games?universeIds={}", join(c)),
+                    None,
+                    None,
+                ))
+            })
+        });
+        let t = sc.spawn(|| {
+            chunked(&ids, 100, |c| {
+                data_array(request(
+                    "GET",
+                    &format!(
+                        "https://thumbnails.roblox.com/v1/games/icons?universeIds={}&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false",
+                        join(c)
+                    ),
+                    None,
+                    None,
+                ))
+            })
+        });
+        (d.join().unwrap_or_default(), t.join().unwrap_or_default())
+    });
+    let dm: HashMap<u64, &Value> = details
+        .iter()
+        .filter_map(|d| d["id"].as_u64().map(|i| (i, d)))
+        .collect();
+    let tm: HashMap<u64, &str> = thumbs
+        .iter()
+        .filter_map(|t| Some((t["targetId"].as_u64()?, t["imageUrl"].as_str()?)))
+        .collect();
+    let out: Vec<Value> = base
+        .iter()
+        .filter_map(|g| {
+            let id = g["id"].as_u64()?;
+            let d = dm.get(&id);
+            let num = |k: &str| d.map(|d| d[k].as_u64().unwrap_or(0)).unwrap_or(0);
+            let place = g["rootPlace"]["id"]
+                .as_u64()
+                .or_else(|| d.and_then(|d| d["rootPlaceId"].as_u64()))
+                .unwrap_or(0);
+            Some(json!({
+                "id": id,
+                "name": g["name"].as_str().unwrap_or(""),
+                "description": d.and_then(|d| d["description"].as_str()).or(g["description"].as_str()).unwrap_or(""),
+                "placeId": place,
+                "playing": num("playing"),
+                "visits": num("visits"),
+                "favorites": num("favoritedCount"),
+                "thumb": tm.get(&id).copied().unwrap_or(""),
+            }))
+        })
+        .collect();
+    Ok(Value::Array(out))
+}
+
+/// Lightweight new-game check: only the group listing, diffed against known ids.
+fn check_new(a: &Value) -> R {
+    let known: HashSet<u64> = ids_of(a, "known").into_iter().collect();
+    let base = group_games()?;
+    let all: Vec<Value> = base
+        .iter()
+        .filter_map(|g| {
+            Some(json!({
+                "id": g["id"].as_u64()?,
+                "name": g["name"].as_str().unwrap_or(""),
+                "placeId": g["rootPlace"]["id"].as_u64().unwrap_or(0),
+            }))
+        })
+        .collect();
+    let new: Vec<&Value> = all
+        .iter()
+        .filter(|g| !known.contains(&g["id"].as_u64().unwrap_or(0)))
+        .collect();
+    Ok(json!({"all": all, "new": new}))
+}
+
+// ---------- user / presence ----------
+
+fn user_info(a: &Value) -> R {
+    let c = s(a, "cookie");
+    let u = request("GET", "https://users.roblox.com/v1/users/authenticated", Some(c), None)?;
+    let id = u["id"].as_u64().ok_or("not logged in")?;
+    let av = headshots(&[id]);
+    Ok(json!({
+        "id": id,
+        "name": u["name"].as_str().unwrap_or(""),
+        "displayName": u["displayName"].as_str().unwrap_or(""),
+        "avatar": av.get(&id.to_string()).cloned().unwrap_or_default(),
+    }))
+}
+
+/// Presence for many users, joined against the event-game list.
+/// A user is "in an event" when presence type is InGame and the universe or place matches.
+fn presence(a: &Value) -> R {
+    let c = s(a, "cookie");
+    let ids = ids_of(a, "userIds");
+    let games = a["games"].as_array().cloned().unwrap_or_default();
+    let mut by_u: HashMap<u64, &Value> = HashMap::new();
+    let mut by_p: HashMap<u64, &Value> = HashMap::new();
+    for g in &games {
+        if let Some(i) = g["id"].as_u64() {
+            by_u.insert(i, g);
+        }
+        if let Some(p) = g["placeId"].as_u64() {
+            by_p.insert(p, g);
+        }
+    }
+    let err = Mutex::new(String::new());
+    let res = chunked(&ids, 50, |ch| {
+        match request(
+            "POST",
+            "https://presence.roblox.com/v1/presence/users",
+            Some(c),
+            Some(&json!({ "userIds": ch })),
+        ) {
+            Ok(v) => v["userPresences"].as_array().cloned().unwrap_or_default(),
+            Err(e) => {
+                if let Ok(mut g) = err.lock() {
+                    *g = e;
+                }
+                vec![]
+            }
+        }
+    });
+    if res.is_empty() && !ids.is_empty() {
+        return Err(err.into_inner().unwrap_or_default());
+    }
+    let out: Vec<Value> = res
+        .iter()
+        .map(|p| {
+            let t = p["userPresenceType"].as_u64().unwrap_or(0);
+            let place = p["placeId"].as_u64().or(p["rootPlaceId"].as_u64());
+            let hit = p["universeId"]
+                .as_u64()
+                .and_then(|u| by_u.get(&u))
+                .or_else(|| p["placeId"].as_u64().and_then(|x| by_p.get(&x)))
+                .or_else(|| p["rootPlaceId"].as_u64().and_then(|x| by_p.get(&x)));
+            let event = match (t, hit) {
+                (2, Some(g)) => json!({
+                    "gameId": g["id"],
+                    "name": g["name"],
+                    "placeId": place.or(g["placeId"].as_u64()),
+                    "jobId": p["gameId"],
+                }),
+                _ => Value::Null,
+            };
+            json!({
+                "userId": p["userId"],
+                "online": t > 0 && t != 4,
+                "event": event,
+            })
+        })
+        .collect();
+    Ok(Value::Array(out))
+}
+
+// ---------- badges ----------
+
+fn badges(a: &Value) -> R {
+    let u = a["universeId"].as_u64().ok_or("universeId missing")?;
+    let uid = a["userId"].as_u64();
+    let mut list: Vec<Value> = vec![];
+    let mut cursor = String::new();
+    for _ in 0..20 {
+        let mut url = format!("https://badges.roblox.com/v1/universes/{u}/badges?limit=100&sortOrder=Asc");
+        if !cursor.is_empty() {
+            url.push_str("&cursor=");
+            url.push_str(&enc(&cursor));
+        }
+        let v = request("GET", &url, None, None)?;
+        if let Some(d) = v["data"].as_array() {
+            list.extend(d.iter().cloned());
+        }
+        match v["nextPageCursor"].as_str() {
+            Some(c) if !c.is_empty() => cursor = c.to_string(),
+            _ => break,
+        }
+    }
+    let ids: Vec<u64> = list.iter().filter_map(|b| b["id"].as_u64()).collect();
+    let (icons, awarded) = thread::scope(|sc| {
+        let i = sc.spawn(|| {
+            chunked(&ids, 100, |c| {
+                data_array(request(
+                    "GET",
+                    &format!(
+                        "https://thumbnails.roblox.com/v1/badges/icons?badgeIds={}&size=150x150&format=Png&isCircular=false",
+                        join(c)
+                    ),
+                    None,
+                    None,
+                ))
+            })
+        });
+        let w = sc.spawn(|| match uid {
+            Some(uid) => chunked(&ids, 100, |c| {
+                data_array(request(
+                    "GET",
+                    &format!("https://badges.roblox.com/v1/users/{uid}/badges/awarded-dates?badgeIds={}", join(c)),
+                    None,
+                    None,
+                ))
+            }),
+            None => vec![],
+        });
+        (i.join().unwrap_or_default(), w.join().unwrap_or_default())
+    });
+    let im: HashMap<u64, &str> = icons
+        .iter()
+        .filter_map(|t| Some((t["targetId"].as_u64()?, t["imageUrl"].as_str()?)))
+        .collect();
+    let am: HashMap<u64, &str> = awarded
+        .iter()
+        .filter_map(|t| Some((t["badgeId"].as_u64()?, t["awardedDate"].as_str().unwrap_or(""))))
+        .collect();
+    let out: Vec<Value> = list
+        .iter()
+        .filter_map(|b| {
+            let id = b["id"].as_u64()?;
+            let got = am.get(&id);
+            if b["enabled"].as_bool() == Some(false) && got.is_none() {
+                return None; // can no longer be earned
+            }
+            Some(json!({
+                "id": id,
+                "name": b["name"].as_str().unwrap_or(""),
+                "description": b["description"].as_str().unwrap_or(""),
+                "icon": im.get(&id).copied().unwrap_or(""),
+                "awarded": got.is_some(),
+                "awardedDate": got.copied().unwrap_or(""),
+                "winRate": b["statistics"]["winRatePercentage"].as_f64().unwrap_or(0.0),
+                "awardedCount": b["statistics"]["pastDayAwardedCount"].as_u64().unwrap_or(0)
+                    .max(b["statistics"]["awardedCount"].as_u64().unwrap_or(0)),
+            }))
+        })
+        .collect();
+    Ok(Value::Array(out))
+}
+
+// ---------- favorites ----------
+
+fn favorites(a: &Value) -> R {
+    let c = s(a, "cookie");
+    let uid = a["userId"].as_u64().ok_or("userId missing")?;
+    let mut out = vec![];
+    let mut cursor = String::new();
+    for _ in 0..10 {
+        let mut url = format!("https://games.roblox.com/v2/users/{uid}/favorite/games?limit=100&sortOrder=Desc");
+        if !cursor.is_empty() {
+            url.push_str("&cursor=");
+            url.push_str(&enc(&cursor));
+        }
+        let v = request("GET", &url, Some(c), None)?;
+        if let Some(d) = v["data"].as_array() {
+            out.extend(d.iter().filter_map(|g| g["id"].as_u64()));
+        }
+        match v["nextPageCursor"].as_str() {
+            Some(c) if !c.is_empty() => cursor = c.to_string(),
+            _ => break,
+        }
+    }
+    Ok(json!(out))
+}
+
+fn set_favorite(a: &Value) -> R {
+    let c = s(a, "cookie");
+    let u = a["universeId"].as_u64().ok_or("universeId missing")?;
+    let fav = a["favorite"].as_bool().unwrap_or(true);
+    request(
+        "POST",
+        &format!("https://games.roblox.com/v1/games/{u}/favorites"),
+        Some(c),
+        Some(&json!({ "isFavorited": fav })),
+    )?;
+    Ok(json!(true))
+}
+
+// ---------- groups / users ----------
+
+fn members(a: &Value) -> R {
+    let g = a["groupId"].as_u64().ok_or("groupId missing")?;
+    let mut url = format!("https://groups.roblox.com/v1/groups/{g}/users?limit=100&sortOrder=Asc");
+    let cur = s(a, "cursor");
+    if !cur.is_empty() {
+        url.push_str("&cursor=");
+        url.push_str(&enc(cur));
+    }
+    let v = request("GET", &url, None, None)?;
+    let rows = v["data"].as_array().cloned().unwrap_or_default();
+    let ids: Vec<u64> = rows.iter().filter_map(|r| r["user"]["userId"].as_u64()).collect();
+    let av = headshots(&ids);
+    let users: Vec<Value> = rows
+        .iter()
+        .filter_map(|r| {
+            let id = r["user"]["userId"].as_u64()?;
+            Some(json!({
+                "id": id,
+                "name": r["user"]["username"].as_str().unwrap_or(""),
+                "displayName": r["user"]["displayName"].as_str().unwrap_or(""),
+                "role": r["role"]["name"].as_str().unwrap_or(""),
+                "avatar": av.get(&id.to_string()).cloned().unwrap_or_default(),
+            }))
+        })
+        .collect();
+    Ok(json!({"users": users, "next": v["nextPageCursor"].as_str().unwrap_or("")}))
+}
+
+fn lookup(a: &Value) -> R {
+    let q = s(a, "query").trim().trim_start_matches('@');
+    if q.is_empty() {
+        return Err("Enter a username or ID".into());
+    }
+    let u = if q.chars().all(|c| c.is_ascii_digit()) {
+        request("GET", &format!("https://users.roblox.com/v1/users/{q}"), None, None)?
+    } else {
+        let v = request(
+            "POST",
+            "https://users.roblox.com/v1/usernames/users",
+            None,
+            Some(&json!({"usernames": [q], "excludeBannedUsers": true})),
+        )?;
+        v["data"].get(0).cloned().ok_or("User not found")?
+    };
+    let id = u["id"].as_u64().ok_or("User not found")?;
+    let av = headshots(&[id]);
+    Ok(json!({
+        "id": id,
+        "name": u["name"].as_str().unwrap_or(""),
+        "displayName": u["displayName"].as_str().unwrap_or(""),
+        "role": "",
+        "avatar": av.get(&id.to_string()).cloned().unwrap_or_default(),
+    }))
+}
