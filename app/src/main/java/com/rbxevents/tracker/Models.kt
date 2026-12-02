@@ -5,7 +5,7 @@ data class Game(
     val playing: Long, val visits: Long, val favorites: Long, val thumb: String?
 )
 data class GameRef(val id: Long, val name: String, val placeId: Long)
-data class Person(val id: Long, val name: String, val displayName: String, val role: String, val pinned: Boolean = false)
+data class Person(val id: Long, val name: String, val displayName: String, val role: String, val pinned: Boolean = false, val muted: Boolean = false)
 data class EventInfo(val gameId: Long, val name: String, val placeId: Long, val jobId: String?)
 data class PresenceInfo(val userId: Long, val online: Boolean, val event: EventInfo?)
 data class Badge(
@@ -20,6 +20,9 @@ data class AppSettings(
     val notifyStars: Boolean = true,
     val gamesInterval: Int = 60,
     val presenceInterval: Int = 30,
+    val quietEnabled: Boolean = false,
+    val quietStart: Int = 23,
+    val quietEnd: Int = 7,
 )
 
 const val MIN_INTERVAL = 30

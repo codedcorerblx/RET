@@ -6,6 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.Calendar
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Collections
@@ -30,6 +33,7 @@ object Repo {
     val favorites = MutableStateFlow<Set<Long>>(emptySet())
     val playByGame = MutableStateFlow<Map<String, Long>>(emptyMap())
     val settings = MutableStateFlow(AppSettings())
+    val newGameIds = MutableStateFlow<Set<Long>>(emptySet())
 
     private val presenceLock = Mutex()
     private var lastPresenceAt = 0L
@@ -49,6 +53,7 @@ object Repo {
         alerts.value = store.alerts
         settings.value = store.settings()
         playByGame.value = store.playByGame
+        newGameIds.value = store.newIds
     }
 
     fun cookie(): String? = vault.get()
@@ -137,9 +142,11 @@ object Repo {
         store.cachedGames = all
         if (new.isEmpty()) return
         store.knownGames = store.knownGames + new.map { it.id }
+        newGameIds.value = newGameIds.value + new.map { it.id }
+        store.newIds = newGameIds.value
         new.forEach {
             addAlert("New event game", it.name)
-            if (settings.value.notifyNewGames) Notifier.newGame(app, it)
+            if (settings.value.notifyNewGames && !inQuietHours()) Notifier.newGame(app, it)
         }
         refreshGames()
     }
@@ -181,11 +188,12 @@ object Repo {
 
             if (prev.isNotEmpty()) {
                 for (p in people.value) {
+                    if (p.muted) continue
                     val n = res[p.id]?.event ?: continue
                     val o = prev[p.id]?.event
                     if (o == null || o.gameId != n.gameId) {
                         addAlert("${p.displayName} joined an event", n.name)
-                        if (s.notifyStars) Notifier.starJoined(app, p, n)
+                        if (s.notifyStars && !inQuietHours()) Notifier.starJoined(app, p, n)
                     }
                 }
             }
@@ -206,6 +214,37 @@ object Repo {
         } catch (e: Exception) {
             if (e.message?.contains("401") == true) logout() else error.value = "Presence: ${e.message}"
         }
+    }
+
+    fun inQuietHours(): Boolean {
+        val s = settings.value
+        if (!s.quietEnabled) return false
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return if (s.quietStart <= s.quietEnd) h in s.quietStart until s.quietEnd else h >= s.quietStart || h < s.quietEnd
+    }
+
+    fun markSeen(gameId: Long) {
+        if (gameId !in newGameIds.value) return
+        newGameIds.value = newGameIds.value - gameId
+        store.newIds = newGameIds.value
+    }
+
+    // ---------- backup ----------
+
+    suspend fun exportBackup(passphrase: String): ByteArray = withContext(Dispatchers.Default) {
+        BackupCrypto.encrypt(store.exportJson().toString().toByteArray(Charsets.UTF_8), passphrase.toCharArray())
+    }
+
+    suspend fun importBackup(blob: ByteArray, passphrase: String) {
+        val plain = withContext(Dispatchers.Default) { BackupCrypto.decrypt(blob, passphrase.toCharArray()) }
+        store.importJson(JSONObject(String(plain, Charsets.UTF_8)))
+        settings.value = store.settings()
+        people.value = store.people
+        alerts.value = store.alerts
+        playByGame.value = store.playByGame
+        newGameIds.value = store.newIds
+        ensureService()
+        loadAvatars()
     }
 
     // ---------- alerts ----------
@@ -241,6 +280,8 @@ object Repo {
         if (people.value.any { it.id == p.id }) return
         setPeople(people.value + p)
     }
+
+    fun toggleMute(id: Long) = setPeople(people.value.map { if (it.id == id) it.copy(muted = !it.muted) else it })
 
     fun removePerson(id: Long) = setPeople(people.value.filter { it.id != id })
 

@@ -30,3 +30,7 @@ fun fmtDuration(sec: Long): String {
     val m = (sec % 3600) / 60
     return if (h > 0) "${h}h ${m}m" else "${m}m"
 }
+
+fun openUrl(ctx: Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}

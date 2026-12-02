@@ -14,6 +14,15 @@ Optional repo secrets for a stable signing key: `KEYSTORE_BASE64`, `KEYSTORE_PAS
 
 Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release`, then open in Android Studio.
 
+## Signing (updates without uninstalling)
+CI signs every build with the same key (`signing/ci-release.jks`, committed so it works out of the box) and uses the run number as `versionCode`, so each APK installs as an update. Because that key is public in the repo, if the repo is public replace it with your own: generate a keystore, base64 it into the `KEYSTORE_BASE64` secret and set `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+## Backup
+Settings -> Backup exports people, pins, mutes, settings, known games and play time to a `.rbxbak` file (PBKDF2 -> AES-256-GCM, passphrase required). The login cookie is never exported.
+
+## Icon
+`tools/make_icon.py` regenerates the adaptive icon vectors (incl. themed/monochrome layer).
+
 ## Notes / limits
 - Presence, favorites and badge ownership need login (Roblox returns nothing useful to anonymous presence calls).
 - Roblox has no play-time API: "time in event games" is counted locally while presence is being polled.

@@ -1,6 +1,8 @@
 package com.rbxevents.tracker.ui
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,18 +13,80 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rbxevents.tracker.MIN_INTERVAL
 import com.rbxevents.tracker.Repo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(onLogin: () -> Unit) {
     val s by Repo.settings.collectAsState()
     val me by Repo.me.collectAsState()
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var gi by remember { mutableStateOf(s.gamesInterval.toString()) }
     var pi by remember { mutableStateOf(s.presenceInterval.toString()) }
+    var qs by remember { mutableStateOf(s.quietStart.toString()) }
+    var qe by remember { mutableStateOf(s.quietEnd.toString()) }
+
+    // ---- backup state ----
+    var dialog by remember { mutableStateOf<String?>(null) } // "export" | "import"
+    var pass by remember { mutableStateOf("") }
+    var pendingPass by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            msg = try {
+                val bytes = Repo.exportBackup(pendingPass)
+                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }
+                "Backup saved. Keep your passphrase – it can't be recovered."
+            } catch (e: Exception) { "Export failed: ${e.message}" }
+            pendingPass = ""
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            msg = try {
+                val bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
+                Repo.importBackup(bytes, pendingPass)
+                gi = Repo.settings.value.gamesInterval.toString(); pi = Repo.settings.value.presenceInterval.toString()
+                qs = Repo.settings.value.quietStart.toString(); qe = Repo.settings.value.quietEnd.toString()
+                "Backup restored."
+            } catch (e: Exception) { "Import failed: ${e.message}" }
+            pendingPass = ""
+        }
+    }
+
+    dialog?.let { mode ->
+        AlertDialog(
+            onDismissRequest = { dialog = null; pass = "" },
+            title = { Text(if (mode == "export") "Encrypt backup" else "Backup passphrase") },
+            text = {
+                Column {
+                    Text(
+                        if (mode == "export") "Choose a passphrase (6+ characters). Only this app can open the file, and only with this passphrase."
+                        else "Enter the passphrase you used when exporting.", fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        pass, { pass = it }, singleLine = true, label = { Text("Passphrase") },
+                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = pass.length >= 6, onClick = {
+                    pendingPass = pass; pass = ""; dialog = null
+                    if (mode == "export") exportLauncher.launch("event-tracker.rbxbak") else importLauncher.launch(arrayOf("*/*"))
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null; pass = "" }) { Text("Cancel") } }
+        )
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -61,7 +125,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                 SwitchRow("Notify when a new event game appears", s.notifyNewGames) {
                     Repo.updateSettings(Repo.settings.value.copy(notifyNewGames = it))
                 }
-                IntervalField("Check every (seconds)", gi) {
+                IntervalField("Check every (seconds)", gi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds") {
                     gi = it
                     it.toIntOrNull()?.takeIf { v -> v >= MIN_INTERVAL }?.let { v ->
                         Repo.updateSettings(Repo.settings.value.copy(gamesInterval = v))
@@ -76,7 +140,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                 SwitchRow("Notify when a star/admin joins an event game", s.notifyStars) {
                     Repo.updateSettings(Repo.settings.value.copy(notifyStars = it))
                 }
-                IntervalField("Check every (seconds)", pi) {
+                IntervalField("Check every (seconds)", pi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds") {
                     pi = it
                     it.toIntOrNull()?.takeIf { v -> v >= MIN_INTERVAL }?.let { v ->
                         Repo.updateSettings(Repo.settings.value.copy(presenceInterval = v))
@@ -85,6 +149,49 @@ fun SettingsScreen(onLogin: () -> Unit) {
                 if (me == null && s.notifyStars) {
                     Text("Log in for star/admin alerts – Roblox hides presence from anonymous requests.", color = Rbx.Red, fontSize = 12.sp)
                 }
+                Text("Tip: mute individual people from the ⋮ menu on the Stars & Admins tab.", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Quiet hours")
+                SwitchRow("Silence notifications on a schedule", s.quietEnabled) {
+                    Repo.updateSettings(Repo.settings.value.copy(quietEnabled = it))
+                }
+                if (s.quietEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            IntervalField("From (hour 0–23)", qs, 0, "0–23", max = 23) {
+                                qs = it
+                                it.toIntOrNull()?.takeIf { v -> v in 0..23 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(quietStart = v)) }
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            IntervalField("To (hour 0–23)", qe, 0, "0–23", max = 23) {
+                                qe = it
+                                it.toIntOrNull()?.takeIf { v -> v in 0..23 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(quietEnd = v)) }
+                            }
+                        }
+                    }
+                    Text("Events are still logged in Overview – they just don't buzz.", color = Rbx.Offline, fontSize = 11.sp)
+                }
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Backup")
+                Text(
+                    "Export your people list, pins, mutes, settings, known games and play time into an encrypted file. " +
+                        "Restore it after reinstalling. Your Roblox login is never included – log in again after restoring.",
+                    color = Rbx.Sub, fontSize = 13.sp
+                )
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { dialog = "export" }) { Text("Export") }
+                    OutlinedButton(onClick = { dialog = "import" }) { Text("Import") }
+                }
+                msg?.let { Text(it, fontSize = 12.sp, color = if (it.contains("failed")) Rbx.Red else Rbx.Green, modifier = Modifier.padding(top = 6.dp)) }
             }
         }
 
@@ -110,11 +217,12 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-private fun IntervalField(label: String, value: String, onChange: (String) -> Unit) {
-    val bad = (value.toIntOrNull() ?: 0) < MIN_INTERVAL
+private fun IntervalField(label: String, value: String, min: Int, hint: String, max: Int = Int.MAX_VALUE, onChange: (String) -> Unit) {
+    val v = value.toIntOrNull()
+    val bad = v == null || v < min || v > max
     OutlinedTextField(
         value, onChange, singleLine = true, label = { Text(label) }, isError = bad,
-        supportingText = { Text(if (bad) "Minimum is $MIN_INTERVAL seconds" else "Applied immediately") },
+        supportingText = { Text(if (bad) hint else "Applied immediately") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )

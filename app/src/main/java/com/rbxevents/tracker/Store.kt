@@ -9,13 +9,17 @@ class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("rbx_events", Context.MODE_PRIVATE)
 
     fun settings() = AppSettings(
-        p.getBoolean("nng", true), p.getBoolean("nst", true),
-        p.getInt("gi", 60).coerceAtLeast(MIN_INTERVAL), p.getInt("pi", 30).coerceAtLeast(MIN_INTERVAL)
+        notifyNewGames = p.getBoolean("nng", true), notifyStars = p.getBoolean("nst", true),
+        gamesInterval = p.getInt("gi", 60).coerceAtLeast(MIN_INTERVAL),
+        presenceInterval = p.getInt("pi", 30).coerceAtLeast(MIN_INTERVAL),
+        quietEnabled = p.getBoolean("qe", false),
+        quietStart = p.getInt("qs", 23).coerceIn(0, 23), quietEnd = p.getInt("qend", 7).coerceIn(0, 23)
     )
 
     fun save(s: AppSettings) {
         p.edit().putBoolean("nng", s.notifyNewGames).putBoolean("nst", s.notifyStars)
-            .putInt("gi", s.gamesInterval).putInt("pi", s.presenceInterval).apply()
+            .putInt("gi", s.gamesInterval).putInt("pi", s.presenceInterval)
+            .putBoolean("qe", s.quietEnabled).putInt("qs", s.quietStart).putInt("qend", s.quietEnd).apply()
     }
 
     var seeded: Boolean
@@ -25,6 +29,33 @@ class Store(ctx: Context) {
     var knownGames: Set<Long>
         get() = p.getString("known", "")!!.split(",").mapNotNull { it.toLongOrNull() }.toSet()
         set(v) { p.edit().putString("known", v.joinToString(",")).apply() }
+
+    /** Games discovered after the first run; shown with a NEW tag until opened. */
+    var newIds: Set<Long>
+        get() = p.getString("newids", "")!!.split(",").mapNotNull { it.toLongOrNull() }.toSet()
+        set(v) { p.edit().putString("newids", v.joinToString(",")).apply() }
+
+    /** Everything except the cached profile. The session cookie is never part of a backup. */
+    fun exportJson(): JSONObject {
+        val o = JSONObject()
+        p.all.forEach { (k, v) -> if (k != "me" && v != null) o.put(k, v) }
+        return JSONObject().put("v", 1).put("prefs", o)
+    }
+
+    fun importJson(j: JSONObject) {
+        val o = j.getJSONObject("prefs")
+        val e = p.edit()
+        o.keys().forEach { k ->
+            if (k == "me") return@forEach
+            when (val v = o.get(k)) {
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is String -> e.putString(k, v)
+            }
+        }
+        e.apply()
+    }
 
     var cachedGames: List<GameRef>
         get() = runCatching {
@@ -40,13 +71,13 @@ class Store(ctx: Context) {
             val raw = p.getString("people", null) ?: return DEFAULT_PEOPLE
             return runCatching {
                 JSONArray(raw).objs().map {
-                    Person(it.getLong("id"), it.str("n"), it.str("d"), it.str("r"), it.optBoolean("pin"))
+                    Person(it.getLong("id"), it.str("n"), it.str("d"), it.str("r"), it.optBoolean("pin"), it.optBoolean("m"))
                 }
             }.getOrDefault(DEFAULT_PEOPLE)
         }
         set(v) {
             val a = JSONArray()
-            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.displayName).put("r", it.role).put("pin", it.pinned)) }
+            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.displayName).put("r", it.role).put("pin", it.pinned).put("m", it.muted)) }
             p.edit().putString("people", a.toString()).apply()
         }
 

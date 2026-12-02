@@ -35,6 +35,7 @@ fun GamesScreen(onOpen: (Game) -> Unit) {
     val favs by Repo.favorites.collectAsState()
     val me by Repo.me.collectAsState()
     val err by Repo.error.collectAsState()
+    val newIds by Repo.newGameIds.collectAsState()
     val scope = rememberCoroutineScope()
     var q by remember { mutableStateOf("") }
     var sort by remember { mutableIntStateOf(0) }
@@ -82,6 +83,11 @@ fun GamesScreen(onOpen: (Game) -> Unit) {
                         AsyncImage(
                             model = g.thumb, contentDescription = g.name, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Rbx.Card)
+                        )
+                        if (g.id in newIds) Text(
+                            "NEW", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                                .background(Rbx.Blue).padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                         if (me != null) {
                             val fav = g.id in favs

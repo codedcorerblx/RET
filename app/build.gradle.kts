@@ -4,7 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseKeystore: String? = System.getenv("KEYSTORE_FILE")
+// Signing: repo secrets (KEYSTORE_FILE env) win; otherwise the committed signing/ci-release.jks is used,
+// so every CI build carries the SAME key and installs as an update over the previous one.
+val ciKeystore = rootProject.file("signing/ci-release.jks")
+val releaseKeystore: String? = System.getenv("KEYSTORE_FILE") ?: ciKeystore.takeIf { it.exists() }?.absolutePath
+val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
     namespace = "com.rbxevents.tracker"
@@ -14,8 +18,8 @@ android {
         applicationId = "com.rbxevents.tracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = runNumber
+        versionName = "1.1.$runNumber"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -23,9 +27,9 @@ android {
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = file(releaseKeystore)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "eventtracker"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "eventtracker"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: "eventtracker"
             }
         }
     }

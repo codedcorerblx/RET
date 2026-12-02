@@ -1,6 +1,8 @@
 package com.rbxevents.tracker.ui
 
+import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,7 +53,15 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "${game.name} https://www.roblox.com/games/${game.placeId}")
+                    ctx.startActivity(Intent.createChooser(send, null))
+                }) { Icon(Icons.Filled.Share, "Share") }
+            }
         }
         item {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -90,6 +101,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 SectionTitle("Badges")
+                Text("Tap a badge to open its Roblox page", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                 when {
                     err != null -> Text("Couldn't load badges: $err", color = Rbx.Red, fontSize = 13.sp)
                     b == null -> CircularProgressIndicator(Modifier.size(24.dp))
@@ -116,7 +128,11 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
             }
         }
         items(shown, key = { it.id }) { bd ->
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.clickable { openUrl(ctx, "https://www.roblox.com/badges/${bd.id}") }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 AsyncImage(
                     model = bd.icon, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)

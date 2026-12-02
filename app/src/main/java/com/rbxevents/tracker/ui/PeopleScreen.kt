@@ -24,7 +24,12 @@ fun PeopleScreen(onAdd: () -> Unit, onLogin: () -> Unit) {
     val av by Repo.avatars.collectAsState()
     val me by Repo.me.collectAsState()
     val ctx = LocalContext.current
-    val shown = remember(people) { people.sortedByDescending { it.pinned } } // stable: pinned first
+    var filter by remember { mutableIntStateOf(0) } // 0 all, 1 in event, 2 online
+    val shown = remember(people, pres, filter) {
+        people.sortedByDescending { it.pinned }.filter { // stable: pinned first
+            when (filter) { 1 -> pres[it.id]?.event != null; 2 -> pres[it.id]?.online == true; else -> true }
+        }
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("Stars & Admins") {
@@ -34,6 +39,11 @@ fun PeopleScreen(onAdd: () -> Unit, onLogin: () -> Unit) {
             RCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Roblox only shares presence with logged-in users.", color = Rbx.Sub, fontSize = 13.sp)
                 TextButton(onClick = onLogin, contentPadding = PaddingValues(0.dp)) { Text("Log in") }
+            }
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All", "In event", "Online").forEachIndexed { i, l ->
+                FilterChip(filter == i, { filter = i }, { Text(l) }, colors = chipColors())
             }
         }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -49,6 +59,7 @@ fun PeopleScreen(onAdd: () -> Unit, onLogin: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (p.pinned) Icon(Icons.Filled.PushPin, null, tint = Rbx.Blue, modifier = Modifier.size(14.dp))
                                 Text(p.displayName, fontWeight = FontWeight.Bold, maxLines = 1)
+                                if (p.muted) Icon(Icons.Filled.NotificationsOff, "Muted", tint = Rbx.Offline, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                             }
                             Text(
                                 when (p.role) { "STAR" -> "Star"; "ADMIN" -> "Admin"; else -> "Added" } +
@@ -81,6 +92,11 @@ private fun PersonMenu(p: Person) {
                 text = { Text(if (p.pinned) "Unpin" else "Pin to top") },
                 leadingIcon = { Icon(Icons.Filled.PushPin, null) },
                 onClick = { Repo.togglePin(p.id); open = false }
+            )
+            DropdownMenuItem(
+                text = { Text(if (p.muted) "Unmute alerts" else "Mute alerts") },
+                leadingIcon = { Icon(if (p.muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff, null) },
+                onClick = { Repo.toggleMute(p.id); open = false }
             )
             DropdownMenuItem(
                 text = { Text("Move up") }, leadingIcon = { Icon(Icons.Filled.KeyboardArrowUp, null) },
