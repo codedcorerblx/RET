@@ -21,6 +21,10 @@ pub fn dispatch(op: &str, args: &str) -> String {
         "setFavorite" => set_favorite(&a),
         "members" => members(&a),
         "lookup" => lookup(&a),
+        "badgeHub" => badge_hub(&a),
+        "recentBadges" => recent_badges(&a),
+        "media" => media(&a),
+        "serverInfo" => server_info(&a),
         "headshots" => Ok(json!(headshots(&ids_of(&a, "ids")))),
         _ => Err(format!("unknown op {op}")),
     };
@@ -156,6 +160,7 @@ fn games() -> R {
                 "name": g["name"].as_str().unwrap_or(""),
                 "description": d.and_then(|d| d["description"].as_str()).or(g["description"].as_str()).unwrap_or(""),
                 "placeId": place,
+                "created": g["created"].as_str().unwrap_or(""),
                 "playing": num("playing"),
                 "visits": num("visits"),
                 "favorites": num("favoritedCount"),
@@ -271,7 +276,10 @@ fn presence(a: &Value) -> R {
 
 fn badges(a: &Value) -> R {
     let u = a["universeId"].as_u64().ok_or("universeId missing")?;
-    let uid = a["userId"].as_u64();
+    badges_for(u, a["userId"].as_u64(), true)
+}
+
+fn badges_for(u: u64, uid: Option<u64>, icons_wanted: bool) -> R {
     let mut list: Vec<Value> = vec![];
     let mut cursor = String::new();
     for _ in 0..20 {
@@ -292,6 +300,9 @@ fn badges(a: &Value) -> R {
     let ids: Vec<u64> = list.iter().filter_map(|b| b["id"].as_u64()).collect();
     let (icons, awarded) = thread::scope(|sc| {
         let i = sc.spawn(|| {
+            if !icons_wanted {
+                return vec![];
+            }
             chunked(&ids, 100, |c| {
                 data_array(request(
                     "GET",
@@ -442,4 +453,105 @@ fn lookup(a: &Value) -> R {
         "role": "",
         "avatar": av.get(&id.to_string()).cloned().unwrap_or_default(),
     }))
+}
+
+// ---------- badge hub / recent badges / media / servers ----------
+
+/// Badge lists + ownership for many games at once (8 games in parallel to stay polite).
+fn badge_hub(a: &Value) -> R {
+    let uid = a["userId"].as_u64();
+    let us = ids_of(a, "universes");
+    let results: Mutex<Vec<Value>> = Mutex::new(vec![]);
+    for batch in us.chunks(8) {
+        thread::scope(|sc| {
+            for &u in batch {
+                let results = &results;
+                sc.spawn(move || {
+                    if let Ok(Value::Array(b)) = badges_for(u, uid, false) {
+                        if let Ok(mut g) = results.lock() {
+                            g.push(json!({"universeId": u, "badges": b}));
+                        }
+                    }
+                });
+            }
+        });
+    }
+    Ok(Value::Array(results.into_inner().unwrap_or_default()))
+}
+
+/// The user's most recently earned badges (cheap single request) – used for "badge earned" alerts.
+fn recent_badges(a: &Value) -> R {
+    let uid = a["userId"].as_u64().ok_or("userId missing")?;
+    let v = request(
+        "GET",
+        &format!("https://badges.roblox.com/v1/users/{uid}/badges?limit=100&sortOrder=Desc"),
+        None,
+        None,
+    )?;
+    let out: Vec<Value> = v["data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|b| {
+            Some(json!({
+                "id": b["id"].as_u64()?,
+                "name": b["name"].as_str().unwrap_or(""),
+                "universeId": b["awardingUniverse"]["id"].as_u64().unwrap_or(0),
+                "universeName": b["awardingUniverse"]["name"].as_str().unwrap_or(""),
+            }))
+        })
+        .collect();
+    Ok(Value::Array(out))
+}
+
+fn media(a: &Value) -> R {
+    let u = a["universeId"].as_u64().ok_or("universeId missing")?;
+    let v = request(
+        "GET",
+        &format!("https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={u}&countPerUniverse=10&size=768x432&format=Png&isCircular=false"),
+        None,
+        None,
+    )?;
+    let urls: Vec<Value> = v["data"][0]["thumbnails"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| t["state"].as_str() == Some("Completed"))
+        .filter_map(|t| t["imageUrl"].as_str().map(|s| json!(s)))
+        .collect();
+    Ok(Value::Array(urls))
+}
+
+/// Best effort: look for a server id in the public server list (private/huge games may not show it).
+fn server_info(a: &Value) -> R {
+    let place = a["placeId"].as_u64().ok_or("placeId missing")?;
+    let job = s(a, "jobId");
+    if job.is_empty() {
+        return Ok(json!({"found": false}));
+    }
+    let mut cursor = String::new();
+    let mut scanned = 0usize;
+    for _ in 0..6 {
+        let mut url = format!(
+            "https://games.roblox.com/v1/games/{place}/servers/Public?sortOrder=Desc&excludeFullGames=false&limit=100"
+        );
+        if !cursor.is_empty() {
+            url.push_str("&cursor=");
+            url.push_str(&enc(&cursor));
+        }
+        let v = request("GET", &url, None, None)?;
+        if let Some(d) = v["data"].as_array() {
+            scanned += d.len();
+            if let Some(sv) = d.iter().find(|x| x["id"].as_str() == Some(job)) {
+                return Ok(json!({"found": true, "playing": sv["playing"], "maxPlayers": sv["maxPlayers"]}));
+            }
+        }
+        match v["nextPageCursor"].as_str() {
+            Some(c) if !c.is_empty() => cursor = c.to_string(),
+            _ => break,
+        }
+    }
+    Ok(json!({"found": false, "scanned": scanned}))
 }

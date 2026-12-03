@@ -10,21 +10,31 @@ fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(
 fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
 fun JSONObject.strOrNull(k: String): String? = str(k).ifEmpty { null }
 
-/** Thin typed wrapper over the Rust core. Every call runs on Dispatchers.IO. */
+/** Thin typed wrapper over the Rust core. Every call runs on Dispatchers.IO and is logged for the Debug tab. */
 object Api {
     private suspend fun call(op: String, args: JSONObject = JSONObject()): JSONObject =
         withContext(Dispatchers.IO) {
+            if (Repo.rateLimited()) throw IOException("Roblox is busy - waiting ${Repo.rateLimitSeconds()}s before retrying")
             // Every request carries the session cookie (when logged in); Rust attaches it to all roblox.com calls.
             if (!args.has("cookie")) args.put("cookie", Repo.cookie() ?: "")
+            val t0 = System.currentTimeMillis()
             val out = JSONObject(NativeBridge.call(op, args.toString()))
-            if (!out.optBoolean("ok")) throw IOException(out.optString("error", "Unknown error"))
+            val ms = System.currentTimeMillis() - t0
+            if (!out.optBoolean("ok")) {
+                val e = out.optString("error", "Unknown error")
+                Repo.d("api", "$op FAILED in ${ms}ms: $e")
+                if (e.contains("429")) Repo.noteRateLimit()
+                throw IOException(e)
+            }
+            Repo.noteOk()
+            Repo.d("api", "$op ok in ${ms}ms")
             out
         }
 
     suspend fun games(): List<Game> = call("games").getJSONArray("data").objs().map {
         Game(
             it.getLong("id"), it.str("name"), it.str("description"), it.optLong("placeId"),
-            it.optLong("playing"), it.optLong("visits"), it.optLong("favorites"), it.strOrNull("thumb")
+            it.optLong("playing"), it.optLong("visits"), it.optLong("favorites"), it.strOrNull("thumb"), it.str("created")
         )
     }
 
@@ -52,15 +62,37 @@ object Api {
         }
     }
 
+    private fun badge(it: JSONObject) = Badge(
+        it.getLong("id"), it.str("name"), it.str("description"), it.strOrNull("icon"),
+        it.optBoolean("awarded"), it.strOrNull("awardedDate"), it.optDouble("winRate", 0.0)
+    )
+
     suspend fun badges(universeId: Long, userId: Long?): List<Badge> {
         val args = JSONObject().put("universeId", universeId)
         if (userId != null) args.put("userId", userId)
-        return call("badges", args).getJSONArray("data").objs().map {
-            Badge(
-                it.getLong("id"), it.str("name"), it.str("description"), it.strOrNull("icon"),
-                it.optBoolean("awarded"), it.strOrNull("awardedDate"), it.optDouble("winRate", 0.0)
-            )
-        }
+        return call("badges", args).getJSONArray("data").objs().map(::badge)
+    }
+
+    /** Badge lists + ownership for many games (no icons, to keep it light). */
+    suspend fun badgeHub(userId: Long, universes: List<Long>): Map<Long, List<Badge>> {
+        val args = JSONObject().put("userId", userId).put("universes", JSONArray(universes))
+        return call("badgeHub", args).getJSONArray("data").objs()
+            .associate { it.getLong("universeId") to it.getJSONArray("badges").objs().map(::badge) }
+    }
+
+    suspend fun recentBadges(userId: Long): List<RecentBadge> =
+        call("recentBadges", JSONObject().put("userId", userId)).getJSONArray("data").objs()
+            .map { RecentBadge(it.getLong("id"), it.str("name"), it.optLong("universeId"), it.str("universeName")) }
+
+    suspend fun media(universeId: Long): List<String> {
+        val a = call("media", JSONObject().put("universeId", universeId)).getJSONArray("data")
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    /** @return "players/max" or null when the server isn't in the public list. */
+    suspend fun serverInfo(placeId: Long, jobId: String): String? {
+        val d = call("serverInfo", JSONObject().put("placeId", placeId).put("jobId", jobId)).getJSONObject("data")
+        return if (d.optBoolean("found")) "${d.optInt("playing")}/${d.optInt("maxPlayers")} players" else null
     }
 
     suspend fun favorites(cookie: String, userId: Long): Set<Long> {

@@ -6,14 +6,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Calendar
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.Collections
 
-/** Process-wide state shared by the UI and the background service. */
+/** Process-wide state shared by the UI, the background service, the widget and the tile. */
 object Repo {
     private var inited = false
     private lateinit var app: Context
@@ -24,6 +25,7 @@ object Repo {
 
     val games = MutableStateFlow<List<Game>>(emptyList())
     val gamesLoading = MutableStateFlow(false)
+    val offline = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
     val me = MutableStateFlow<Me?>(null)
     val people = MutableStateFlow<List<Person>>(emptyList())
@@ -34,10 +36,28 @@ object Repo {
     val playByGame = MutableStateFlow<Map<String, Long>>(emptyMap())
     val settings = MutableStateFlow(AppSettings())
     val newGameIds = MutableStateFlow<Set<Long>>(emptySet())
+    val wishlist = MutableStateFlow<Set<Long>>(emptySet())
+    /** gameId -> (min players to alert at, alert when a star joins) */
+    val watch = MutableStateFlow<Map<Long, Pair<Int, Boolean>>>(emptyMap())
+    val completion = MutableStateFlow<Map<Long, Pair<Int, Int>>>(emptyMap())
+    val zeroSince = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val history = MutableStateFlow<List<HistEntry>>(emptyList())
+    val hub = MutableStateFlow(HubState())
+
+    // debug
+    val log = MutableStateFlow<List<LogLine>>(emptyList())
+    val lastRun = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val effective = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val serviceRunning = MutableStateFlow(false)
 
     private val presenceLock = Mutex()
     private var lastPresenceAt = 0L
     private var lastTick = 0L
+    private val pending = mutableListOf<String>()
+    @Volatile private var rlUntil = 0L
+    @Volatile private var rlBackoff = 0L
+
+    // ---------- lifecycle ----------
 
     @Synchronized
     fun init(ctx: Context) {
@@ -49,19 +69,60 @@ object Repo {
         Notifier.createChannels(app)
         if (vault.get() == null) store.me = null
         me.value = store.me
+        reloadFromStore()
+        d("app", "initialised (${people.value.size} people, ${games.value.size} cached games)")
+    }
+
+    private fun reloadFromStore() {
         people.value = store.people
         alerts.value = store.alerts
         settings.value = store.settings()
         playByGame.value = store.playByGame
         newGameIds.value = store.newIds
+        wishlist.value = store.wishlist
+        watch.value = store.watch.mapValues { (it.value / 2).toInt() to (it.value % 2L == 1L) }
+        completion.value = store.completion.mapValues { (it.value / 10000).toInt() to (it.value % 10000).toInt() }
+        zeroSince.value = store.zeroSince
+        history.value = store.history
+        if (games.value.isEmpty()) games.value = store.gamesCache
     }
 
-    fun cookie(): String? = vault.get()
+    fun d(tag: String, msg: String) {
+        val l = LogLine(System.currentTimeMillis(), tag, msg)
+        log.update { (it + l).takeLast(300) }
+    }
+
+    private fun ran(k: String) = lastRun.update { it + (k to System.currentTimeMillis()) }
+
+    // ---------- rate limiting ----------
+
+    fun rateLimited() = System.currentTimeMillis() < rlUntil
+    fun rateLimitSeconds() = ((rlUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+
+    fun noteRateLimit() {
+        rlBackoff = if (rlBackoff == 0L) 30_000 else (rlBackoff * 2).coerceAtMost(600_000)
+        rlUntil = System.currentTimeMillis() + rlBackoff
+        error.value = "Roblox is busy (HTTP 429) - pausing requests for ${rlBackoff / 1000}s"
+        d("rate", "429 received, pausing ${rlBackoff / 1000}s")
+    }
+
+    fun noteOk() { if (!rateLimited()) rlBackoff = 0 }
+
+    /** Smart polling: stretch the interval while nothing changes, snap back as soon as something does. */
+    fun smartDelay(name: String, baseSeconds: Int, idle: Int, maxFactor: Int): Long {
+        val f = if (settings.value.smartPolling) (1 + idle / 4).coerceAtMost(maxFactor) else 1
+        val secs = baseSeconds.coerceAtLeast(MIN_INTERVAL) * f
+        effective.update { it + (name to secs) }
+        return secs * 1000L
+    }
 
     // ---------- account ----------
 
+    fun cookie(): String? = vault.get()
+
     suspend fun login(cookieValue: String) {
         vault.put(cookieValue)
+        d("auth", "cookie stored (encrypted)")
         fetchMe()
         refreshPresence(force = true)
     }
@@ -72,6 +133,8 @@ object Repo {
         me.value = null
         favorites.value = emptySet()
         presence.value = emptyMap()
+        hub.value = HubState()
+        d("auth", "logged out")
     }
 
     suspend fun fetchMe() {
@@ -97,10 +160,10 @@ object Repo {
 
     fun ensureService() {
         val s = settings.value
+        val want = s.notifyNewGames || s.notifyStars || s.notifyBadges || watch.value.isNotEmpty()
         val i = Intent(app, MonitorService::class.java)
-        runCatching {
-            if (s.notifyNewGames || s.notifyStars) app.startForegroundService(i) else app.stopService(i)
-        }
+        runCatching { if (want) app.startForegroundService(i) else app.stopService(i) }
+        d("service", if (want) "start requested" else "stop requested")
     }
 
     fun updateSettings(s: AppSettings) {
@@ -109,47 +172,131 @@ object Repo {
         ensureService()
     }
 
+    // ---------- notification routing (quiet hours + digest) ----------
+
+    fun inQuietHours(): Boolean {
+        val s = settings.value
+        if (!s.quietEnabled) return false
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return if (s.quietStart <= s.quietEnd) h in s.quietStart until s.quietEnd else h >= s.quietStart || h < s.quietEnd
+    }
+
+    private fun deliver(line: String, post: () -> Unit) {
+        if (inQuietHours()) { d("notify", "suppressed (quiet hours): $line"); return }
+        if (settings.value.digestMinutes > 0) {
+            synchronized(pending) { pending.add(line) }
+            d("notify", "queued for digest: $line")
+        } else {
+            post()
+            d("notify", "sent: $line")
+        }
+    }
+
+    fun pendingCount() = synchronized(pending) { pending.size }
+
+    fun flushDigest() {
+        val l = synchronized(pending) { val c = pending.toList(); pending.clear(); c }
+        if (l.isEmpty()) return
+        Notifier.digest(app, l)
+        d("notify", "digest sent (${l.size} items)")
+    }
+
     // ---------- games ----------
 
     suspend fun refreshGames() {
+        if (rateLimited()) return
         gamesLoading.value = true
         try {
             val g = Api.games()
             games.value = g
+            offline.value = false
+            store.gamesCache = g
             store.cachedGames = g.map { GameRef(it.id, it.name, it.placeId) }
             // First ever run: remember everything that exists so we only alert on games added later.
             if (!store.seeded && g.isNotEmpty()) {
                 store.knownGames = g.map { it.id }.toSet()
                 store.seeded = true
+                d("games", "seeded ${g.size} existing games (no alerts)")
             }
+            trackZero(g)
+            evaluateWatches(g)
             error.value = null
+            ran("games")
+            updateWidget()
         } catch (e: Exception) {
             error.value = e.message
+            offline.value = games.value.isNotEmpty() && !rateLimited()
+            d("games", "refresh failed: ${e.message}")
         } finally {
             gamesLoading.value = false
         }
     }
 
-    /** Cheap background check: lists the group's games and alerts on ids we haven't seen. */
-    suspend fun checkNewGames() {
+    private fun trackZero(g: List<Game>) {
+        val now = System.currentTimeMillis()
+        val m = zeroSince.value.toMutableMap()
+        for (x in g) if (x.playing == 0L) m.putIfAbsent(x.id, now) else m.remove(x.id)
+        zeroSince.value = m
+        store.zeroSince = m
+    }
+
+    /** Cheap background check: lists the group's games and alerts on ids we haven't seen. @return true if something new appeared */
+    suspend fun checkNewGames(): Boolean {
+        if (rateLimited()) return false
         val (all, new) = Api.checkNew(store.knownGames)
+        ran("newCheck")
         if (!store.seeded) {
             store.knownGames = all.map { it.id }.toSet()
             store.seeded = true
             store.cachedGames = all
-            return
+            d("games", "seeded ${all.size} existing games (no alerts)")
+            return false
         }
         store.cachedGames = all
-        if (new.isEmpty()) return
+        if (new.isEmpty()) return false
         store.knownGames = store.knownGames + new.map { it.id }
         newGameIds.value = newGameIds.value + new.map { it.id }
         store.newIds = newGameIds.value
         new.forEach {
             addAlert("New event game", it.name)
-            if (settings.value.notifyNewGames && !inQuietHours()) Notifier.newGame(app, it)
+            if (settings.value.notifyNewGames) deliver("New game: ${it.name}") { Notifier.newGame(app, it) }
         }
         refreshGames()
+        return true
     }
+
+    fun markSeen(gameId: Long) {
+        if (gameId !in newGameIds.value) return
+        newGameIds.value = newGameIds.value - gameId
+        store.newIds = newGameIds.value
+    }
+
+    // ---------- per-game watches ----------
+
+    fun setWatch(gameId: Long, minPlayers: Int, starJoin: Boolean) {
+        val m = watch.value.toMutableMap()
+        if (minPlayers <= 0 && !starJoin) m.remove(gameId) else m[gameId] = minPlayers.coerceAtLeast(0) to starJoin
+        watch.value = m
+        store.watch = m.mapValues { it.value.first * 2L + if (it.value.second) 1 else 0 }
+        ensureService()
+    }
+
+    private fun evaluateWatches(g: List<Game>) {
+        val above = store.aboveSet.toMutableSet()
+        for ((id, w) in watch.value) {
+            val min = w.first
+            if (min <= 0) continue
+            val game = g.firstOrNull { it.id == id } ?: continue
+            if (game.playing >= min && id !in above) {
+                above.add(id)
+                addAlert("${game.name} is busy", "${game.playing} players (alert at $min)")
+                deliver("${game.name}: ${game.playing} players") { Notifier.threshold(app, game) }
+            } else if (game.playing < min * 0.8) above.remove(id)
+        }
+        store.aboveSet = above
+    }
+
+    // ---------- favorites / wishlist ----------
 
     suspend fun loadFavorites() {
         val c = cookie() ?: return
@@ -169,34 +316,90 @@ object Repo {
         }
     }
 
+    fun toggleWishlist(badgeId: Long) {
+        wishlist.value = if (badgeId in wishlist.value) wishlist.value - badgeId else wishlist.value + badgeId
+        store.wishlist = wishlist.value
+    }
+
+    // ---------- badges ----------
+
+    suspend fun refreshHub() {
+        val id = me.value?.id ?: return
+        val ids = games.value.map { it.id }
+        if (ids.isEmpty()) return
+        hub.value = hub.value.copy(loading = true, error = null)
+        try {
+            val r = Api.badgeHub(id, ids)
+            val entries = r.flatMap { (g, l) -> l.map { HubEntry(g, it) } }
+            val comp = r.mapValues { (_, l) -> l.count { it.awarded } to l.size }.filterValues { it.second > 0 }
+            completion.value = comp
+            store.completion = comp.mapValues { it.value.first * 10000L + it.value.second }
+            hub.value = HubState(false, entries, System.currentTimeMillis(), null)
+            ran("hub")
+        } catch (e: Exception) {
+            hub.value = hub.value.copy(loading = false, error = e.message)
+        }
+    }
+
+    /** One cheap request: compares the user's newest badges against what we've already seen. */
+    suspend fun checkBadges() {
+        val id = me.value?.id ?: return
+        if (cookie() == null || rateLimited()) return
+        val list = Api.recentBadges(id)
+        ran("badges")
+        val seen = store.seenBadges
+        if (!store.badgesSeeded) {
+            store.seenBadges = list.map { it.id }.toSet()
+            store.badgesSeeded = true
+            return
+        }
+        val fresh = list.filter { it.id !in seen }
+        if (fresh.isEmpty()) return
+        store.seenBadges = seen + fresh.map { it.id }
+        val eventIds = store.cachedGames.map { it.id }.toSet()
+        val mine = fresh.filter { it.universeId in eventIds }
+        mine.forEach {
+            addAlert("Badge earned", "${it.name} - ${it.universeName}")
+            if (settings.value.notifyBadges) deliver("Badge: ${it.name}") { Notifier.badge(app, it.name, it.universeName) }
+        }
+        if (mine.isNotEmpty()) refreshHub()
+    }
+
     // ---------- presence ----------
 
-    suspend fun refreshPresence(force: Boolean = false) = presenceLock.withLock { doPresence(force) }
+    /** @return true when anyone's online/event state changed (drives smart polling). */
+    suspend fun refreshPresence(force: Boolean = false): Boolean = presenceLock.withLock { doPresence(force) }
 
-    private suspend fun doPresence(force: Boolean) {
-        val c = cookie() ?: return
+    private suspend fun doPresence(force: Boolean): Boolean {
+        val c = cookie() ?: return false
         val s = settings.value
         val now = System.currentTimeMillis()
-        if (!force && now - lastPresenceAt < s.presenceInterval * 800L) return
+        if (!force && now - lastPresenceAt < s.presenceInterval * 800L) return false
         val myId = me.value?.id
         val ids = (people.value.map { it.id } + listOfNotNull(myId)).distinct()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return false
         try {
             val res = Api.presence(c, ids, store.cachedGames)
             lastPresenceAt = System.currentTimeMillis()
             val prev = presence.value
+            var changed = false
 
             if (prev.isNotEmpty()) {
                 for (p in people.value) {
-                    if (p.muted) continue
-                    val n = res[p.id]?.event ?: continue
-                    val o = prev[p.id]?.event
-                    if (o == null || o.gameId != n.gameId) {
-                        addAlert("${p.displayName} joined an event", n.name)
-                        if (s.notifyStars && !inQuietHours()) Notifier.starJoined(app, p, n)
-                    }
+                    val n = res[p.id]
+                    val o = prev[p.id]
+                    if (n?.online != o?.online || n?.event?.gameId != o?.event?.gameId) changed = true
+                    if (n == null) continue
+                    if (n.online && o?.online != true) addHistory(p.id, "online", "")
+                    val ev = n.event ?: continue
+                    if (o?.event?.gameId == ev.gameId) continue
+                    addHistory(p.id, "event", ev.name)
+                    if (p.muted || isTempMuted(p.id)) continue
+                    addAlert("${p.displayName} joined an event", ev.name)
+                    val gameWatch = watch.value[ev.gameId]?.second == true
+                    if (s.notifyStars || gameWatch) deliver("${p.displayName} -> ${ev.name}") { Notifier.starJoined(app, p, ev) }
                 }
-            }
+            } else changed = true
 
             // Local play-time tracking: Roblox has no API for this, so count time between
             // consecutive polls in which the logged-in user was seen inside an event game.
@@ -211,40 +414,43 @@ object Repo {
             lastTick = now
             presence.value = res
             error.value = null
+            ran("presence")
+            updateWidget()
+            return changed
         } catch (e: Exception) {
             if (e.message?.contains("401") == true) logout() else error.value = "Presence: ${e.message}"
+            d("presence", "failed: ${e.message}")
+            return false
         }
     }
 
-    fun inQuietHours(): Boolean {
-        val s = settings.value
-        if (!s.quietEnabled) return false
-        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return if (s.quietStart <= s.quietEnd) h in s.quietStart until s.quietEnd else h >= s.quietStart || h < s.quietEnd
+    private fun addHistory(userId: Long, kind: String, text: String) {
+        val l = (history.value + HistEntry(userId, System.currentTimeMillis(), kind, text)).takeLast(1000)
+        history.value = l
+        store.history = l
     }
 
-    fun markSeen(gameId: Long) {
-        if (gameId !in newGameIds.value) return
-        newGameIds.value = newGameIds.value - gameId
-        store.newIds = newGameIds.value
+    fun tempMute(id: Long, minutes: Int) {
+        val m = store.tempMute.toMutableMap()
+        m[id] = System.currentTimeMillis() + minutes * 60_000L
+        store.tempMute = m
+        d("mute", "person $id muted for $minutes min")
     }
 
-    // ---------- backup ----------
+    private fun isTempMuted(id: Long) = (store.tempMute[id] ?: 0L) > System.currentTimeMillis()
 
-    suspend fun exportBackup(passphrase: String): ByteArray = withContext(Dispatchers.Default) {
-        BackupCrypto.encrypt(store.exportJson().toString().toByteArray(Charsets.UTF_8), passphrase.toCharArray())
-    }
+    // ---------- widget ----------
 
-    suspend fun importBackup(blob: ByteArray, passphrase: String) {
-        val plain = withContext(Dispatchers.Default) { BackupCrypto.decrypt(blob, passphrase.toCharArray()) }
-        store.importJson(JSONObject(String(plain, Charsets.UTF_8)))
-        settings.value = store.settings()
-        people.value = store.people
-        alerts.value = store.alerts
-        playByGame.value = store.playByGame
-        newGameIds.value = store.newIds
-        ensureService()
-        loadAvatars()
+    private fun updateWidget() {
+        val live = people.value.mapNotNull { p -> presence.value[p.id]?.event?.let { "${p.displayName} - ${it.name}" } }
+        val txt = when {
+            cookie() == null -> "Log in to see who's in events"
+            live.isEmpty() -> "No stars or admins in events"
+            else -> live.take(4).joinToString("\n")
+        }
+        val newest = games.value.maxByOrNull { it.created }?.let { "Newest: ${it.name}" } ?: ""
+        store.setWidget(txt, newest)
+        EventWidget.refresh(app)
     }
 
     // ---------- alerts ----------
@@ -258,6 +464,35 @@ object Repo {
     fun clearAlerts() {
         alerts.value = emptyList()
         store.alerts = emptyList()
+    }
+
+    // ---------- debug helpers ----------
+
+    fun testNotification() { Notifier.test(app); d("debug", "test notification posted") }
+
+    fun simulateNewGame() {
+        val g = games.value.firstOrNull() ?: return
+        val fake = GameRef(g.id, "[TEST] ${g.name}", g.placeId)
+        addAlert("New event game (test)", fake.name)
+        deliver("Test game: ${fake.name}") { Notifier.newGame(app, fake) }
+    }
+
+    fun clearLog() { log.value = emptyList() }
+
+    // ---------- backup ----------
+
+    suspend fun exportBackup(passphrase: String): ByteArray = withContext(Dispatchers.Default) {
+        BackupCrypto.encrypt(store.exportJson().toString().toByteArray(Charsets.UTF_8), passphrase.toCharArray())
+    }
+
+    suspend fun importBackup(blob: ByteArray, passphrase: String) {
+        val plain = withContext(Dispatchers.Default) { BackupCrypto.decrypt(blob, passphrase.toCharArray()) }
+        store.importJson(JSONObject(String(plain, Charsets.UTF_8)))
+        reloadFromStore()
+        games.value = store.gamesCache
+        ensureService()
+        loadAvatars()
+        d("backup", "backup restored")
     }
 
     // ---------- people ----------
@@ -282,9 +517,7 @@ object Repo {
     }
 
     fun toggleMute(id: Long) = setPeople(people.value.map { if (it.id == id) it.copy(muted = !it.muted) else it })
-
     fun removePerson(id: Long) = setPeople(people.value.filter { it.id != id })
-
     fun togglePin(id: Long) = setPeople(people.value.map { if (it.id == id) it.copy(pinned = !it.pinned) else it })
 
     /** Pinned people are always listed first; moving swaps within the same pinned/unpinned block. */
@@ -296,4 +529,21 @@ object Repo {
         Collections.swap(l, i, j)
         setPeople(l)
     }
+
+    /** Drag & drop: put [id] where [targetId] currently is (same pinned block only). */
+    fun moveTo(id: Long, targetId: Long): Boolean {
+        val l = people.value.sortedByDescending { it.pinned }.toMutableList()
+        val i = l.indexOfFirst { it.id == id }
+        val j = l.indexOfFirst { it.id == targetId }
+        if (i < 0 || j < 0 || i == j || l[i].pinned != l[j].pinned) return false
+        val x = l.removeAt(i)
+        l.add(j, x)
+        setPeople(l)
+        return true
+    }
+}
+
+fun isEnded(zero: Map<Long, Long>, id: Long): Boolean {
+    val z = zero[id] ?: return false
+    return System.currentTimeMillis() - z > ENDED_AFTER_MS
 }

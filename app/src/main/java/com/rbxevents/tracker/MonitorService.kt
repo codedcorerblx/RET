@@ -13,7 +13,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground service: WorkManager can't run more often than every 15 min, but the user wants
- * checks as frequent as every 30 s, so we run two independent loops here.
+ * checks as frequent as every 30 s, so we run independent loops here. With smart polling each
+ * loop slows down while nothing changes and snaps back to the user's interval on any change.
  */
 class MonitorService : Service() {
     private var job: Job? = null
@@ -25,30 +26,67 @@ class MonitorService : Service() {
         val n = Notifier.serviceNotification(this)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
+        Repo.serviceRunning.value = true
+        Repo.d("service", "monitor started")
         job?.cancel()
         job = Repo.scope.launch { monitor() }
         return START_STICKY
     }
 
     private suspend fun monitor() = coroutineScope {
+        // new games
         launch {
+            var idle = 0
             while (isActive) {
                 val s = Repo.settings.value
-                if (s.notifyNewGames) runCatching { Repo.checkNewGames() }
-                delay(s.gamesInterval.coerceAtLeast(MIN_INTERVAL) * 1000L)
+                var changed = false
+                if (s.notifyNewGames) changed = runCatching { Repo.checkNewGames() }.getOrDefault(false)
+                idle = if (changed) 0 else idle + 1
+                delay(Repo.smartDelay("games", s.gamesInterval, idle, 4))
             }
         }
+        // presence (stars/admins + watched games)
         launch {
+            var idle = 0
             while (isActive) {
                 val s = Repo.settings.value
-                if (s.notifyStars) runCatching { Repo.refreshPresence() }
-                delay(s.presenceInterval.coerceAtLeast(MIN_INTERVAL) * 1000L)
+                var changed = false
+                if (s.notifyStars || Repo.watch.value.values.any { it.second }) {
+                    changed = runCatching { Repo.refreshPresence() }.getOrDefault(false)
+                }
+                idle = if (changed) 0 else idle + 1
+                delay(Repo.smartDelay("presence", s.presenceInterval, idle, 3))
+            }
+        }
+        // game stats (player counts for watches, ended-game detection, widget, offline cache)
+        launch {
+            delay(60_000)
+            while (isActive) {
+                runCatching { Repo.refreshGames() }
+                delay(5 * 60_000L)
+            }
+        }
+        // badges earned
+        launch {
+            delay(30_000)
+            while (isActive) {
+                if (Repo.settings.value.notifyBadges && Repo.cookie() != null) runCatching { Repo.checkBadges() }
+                delay(5 * 60_000L)
+            }
+        }
+        // digest flush
+        launch {
+            while (isActive) {
+                val m = Repo.settings.value.digestMinutes
+                if (m > 0) { delay(m * 60_000L); Repo.flushDigest() } else delay(30_000)
             }
         }
     }
 
     override fun onDestroy() {
         job?.cancel()
+        Repo.serviceRunning.value = false
+        Repo.d("service", "monitor stopped")
         super.onDestroy()
     }
 }

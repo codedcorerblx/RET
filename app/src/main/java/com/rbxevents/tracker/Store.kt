@@ -13,13 +13,17 @@ class Store(ctx: Context) {
         gamesInterval = p.getInt("gi", 60).coerceAtLeast(MIN_INTERVAL),
         presenceInterval = p.getInt("pi", 30).coerceAtLeast(MIN_INTERVAL),
         quietEnabled = p.getBoolean("qe", false),
-        quietStart = p.getInt("qs", 23).coerceIn(0, 23), quietEnd = p.getInt("qend", 7).coerceIn(0, 23)
+        quietStart = p.getInt("qs", 23).coerceIn(0, 23), quietEnd = p.getInt("qend", 7).coerceIn(0, 23),
+        notifyBadges = p.getBoolean("nbd", true), digestMinutes = p.getInt("dg", 0).coerceAtLeast(0),
+        smartPolling = p.getBoolean("sp", true), themeMode = p.getInt("tm", 0), accent = p.getInt("ac", 0)
     )
 
     fun save(s: AppSettings) {
         p.edit().putBoolean("nng", s.notifyNewGames).putBoolean("nst", s.notifyStars)
             .putInt("gi", s.gamesInterval).putInt("pi", s.presenceInterval)
-            .putBoolean("qe", s.quietEnabled).putInt("qs", s.quietStart).putInt("qend", s.quietEnd).apply()
+            .putBoolean("qe", s.quietEnabled).putInt("qs", s.quietStart).putInt("qend", s.quietEnd)
+            .putBoolean("nbd", s.notifyBadges).putInt("dg", s.digestMinutes).putBoolean("sp", s.smartPolling)
+            .putInt("tm", s.themeMode).putInt("ac", s.accent).apply()
     }
 
     var seeded: Boolean
@@ -56,6 +60,68 @@ class Store(ctx: Context) {
         }
         e.apply()
     }
+
+    private fun longSet(k: String) = p.getString(k, "")!!.split(",").mapNotNull { it.toLongOrNull() }.toSet()
+    private fun putLongSet(k: String, v: Set<Long>) { p.edit().putString(k, v.joinToString(",")).apply() }
+    private fun longMap(k: String): Map<Long, Long> = runCatching {
+        val o = JSONObject(p.getString(k, "{}")!!); o.keys().asSequence().associate { it.toLong() to o.getLong(it) }
+    }.getOrDefault(emptyMap())
+    private fun putLongMap(k: String, v: Map<Long, Long>) {
+        p.edit().putString(k, JSONObject(v.mapKeys { it.key.toString() }).toString()).apply()
+    }
+
+    var wishlist: Set<Long>
+        get() = longSet("wish")
+        set(v) { putLongSet("wish", v) }
+    var seenBadges: Set<Long>
+        get() = longSet("seenb")
+        set(v) { putLongSet("seenb", v) }
+    var aboveSet: Set<Long>
+        get() = longSet("above")
+        set(v) { putLongSet("above", v) }
+    var badgesSeeded: Boolean
+        get() = p.getBoolean("bseeded", false)
+        set(v) { p.edit().putBoolean("bseeded", v).apply() }
+    /** gameId -> minPlayers*2 + (starJoin?1:0) */
+    var watch: Map<Long, Long>
+        get() = longMap("watch")
+        set(v) { putLongMap("watch", v) }
+    /** gameId -> done*10000 + total */
+    var completion: Map<Long, Long>
+        get() = longMap("comp")
+        set(v) { putLongMap("comp", v) }
+    /** gameId -> epoch ms since the game was first seen with 0 players */
+    var zeroSince: Map<Long, Long>
+        get() = longMap("zero")
+        set(v) { putLongMap("zero", v) }
+    /** personId -> epoch ms until which alerts are muted */
+    var tempMute: Map<Long, Long>
+        get() = longMap("tmute")
+        set(v) { putLongMap("tmute", v) }
+
+    var history: List<HistEntry>
+        get() = runCatching {
+            JSONArray(p.getString("hist", "[]")).objs().map { HistEntry(it.getLong("u"), it.getLong("t"), it.str("k"), it.str("x")) }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray(); v.forEach { a.put(JSONObject().put("u", it.userId).put("t", it.t).put("k", it.kind).put("x", it.text)) }
+            p.edit().putString("hist", a.toString()).apply()
+        }
+
+    /** Offline cache of the last good game list. */
+    var gamesCache: List<Game>
+        get() = runCatching {
+            JSONArray(p.getString("gcache", "[]")).objs().map {
+                Game(it.getLong("id"), it.str("n"), it.str("d"), it.optLong("p"), it.optLong("pl"), it.optLong("v"), it.optLong("f"), it.strOrNull("t"), it.str("c"))
+            }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray()
+            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.description.take(600)).put("p", it.placeId).put("pl", it.playing).put("v", it.visits).put("f", it.favorites).put("t", it.thumb ?: "").put("c", it.created)) }
+            p.edit().putString("gcache", a.toString()).apply()
+        }
+
+    fun setWidget(live: String, newest: String) { p.edit().putString("w_live", live).putString("w_new", newest).apply() }
 
     var cachedGames: List<GameRef>
         get() = runCatching {

@@ -10,19 +10,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -36,12 +35,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val clear = android.graphics.Color.TRANSPARENT
-        enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { RbxTheme { AppRoot() } }
+        setContent {
+            RbxTheme {
+                // Status/navigation bar icons follow the active theme.
+                val dark = Rbx.dark
+                DisposableEffect(dark) {
+                    val clear = android.graphics.Color.TRANSPARENT
+                    enableEdgeToEdge(
+                        if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear),
+                        if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                    )
+                    onDispose {}
+                }
+                AppRoot()
+            }
+        }
     }
 }
 
@@ -50,6 +61,7 @@ private val TABS = listOf(
     "Games" to Icons.Filled.SportsEsports,
     "Stars & Admins" to Icons.Filled.Star,
     "Settings" to Icons.Filled.Settings,
+    "Debug" to Icons.Filled.BugReport,
 )
 
 @Composable
@@ -58,6 +70,7 @@ fun AppRoot() {
     var selected by remember { mutableStateOf<Game?>(null) }
     var showLogin by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
+    var showHub by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
 
@@ -73,11 +86,11 @@ fun AppRoot() {
         }
     }
 
-    BackHandler(enabled = showLogin || showAdd || selected != null) {
-        when { showLogin -> showLogin = false; showAdd -> showAdd = false; else -> selected = null }
+    BackHandler(enabled = showLogin || showAdd || showHub || selected != null) {
+        when { showLogin -> showLogin = false; showAdd -> showAdd = false; selected != null -> selected = null; else -> showHub = false }
     }
 
-    Surface(Modifier.fillMaxSize(), color = Rbx.Bg, contentColor = Color.White) {
+    Surface(Modifier.fillMaxSize(), color = Rbx.Bg, contentColor = Rbx.Text) {
         when {
             showLogin -> LoginScreen(
                 onCookie = { c -> showLogin = false; scope.launch { Repo.login(c) } },
@@ -85,6 +98,7 @@ fun AppRoot() {
             )
             showAdd -> AddPeopleScreen { showAdd = false }
             selected != null -> GameDetailScreen(selected!!, onBack = { selected = null }, onLogin = { showLogin = true })
+            showHub -> BadgeHubScreen(onBack = { showHub = false }, onLogin = { showLogin = true })
             else -> Scaffold(
                 containerColor = Rbx.Bg,
                 bottomBar = {
@@ -93,9 +107,9 @@ fun AppRoot() {
                             NavigationBarItem(
                                 selected = tab == i, onClick = { tab = i },
                                 icon = { Icon(icon, label) },
-                                label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                label = { Text(label, fontSize = 10.sp, maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = Rbx.Card, selectedIconColor = Color.White, selectedTextColor = Color.White,
+                                    indicatorColor = Rbx.Card, selectedIconColor = Rbx.Text, selectedTextColor = Rbx.Text,
                                     unselectedIconColor = Rbx.Sub, unselectedTextColor = Rbx.Sub
                                 )
                             )
@@ -105,10 +119,11 @@ fun AppRoot() {
             ) { pad ->
                 Box(Modifier.padding(pad)) {
                     when (tab) {
-                        0 -> OverviewScreen(onLogin = { showLogin = true })
-                        1 -> GamesScreen(onOpen = { Repo.markSeen(it.id); selected = it })
+                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true })
+                        1 -> GamesScreen(onOpen = { Repo.markSeen(it.id); selected = it }, onHub = { showHub = true })
                         2 -> PeopleScreen(onAdd = { showAdd = true }, onLogin = { showLogin = true })
-                        else -> SettingsScreen(onLogin = { showLogin = true })
+                        3 -> SettingsScreen(onLogin = { showLogin = true })
+                        else -> DebugScreen()
                     }
                 }
             }

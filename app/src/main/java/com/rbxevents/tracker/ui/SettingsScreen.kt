@@ -3,7 +3,13 @@ package com.rbxevents.tracker.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -32,6 +38,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
     var pi by remember { mutableStateOf(s.presenceInterval.toString()) }
     var qs by remember { mutableStateOf(s.quietStart.toString()) }
     var qe by remember { mutableStateOf(s.quietEnd.toString()) }
+    var dg by remember { mutableStateOf(s.digestMinutes.toString()) }
 
     // ---- backup state ----
     var dialog by remember { mutableStateOf<String?>(null) } // "export" | "import"
@@ -150,6 +157,43 @@ fun SettingsScreen(onLogin: () -> Unit) {
                     Text("Log in for star/admin alerts – Roblox hides presence from anonymous requests.", color = Rbx.Red, fontSize = 12.sp)
                 }
                 Text("Tip: mute individual people from the ⋮ menu on the Stars & Admins tab.", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Badges, digest & efficiency")
+                SwitchRow("Notify when I earn an event badge", s.notifyBadges) {
+                    Repo.updateSettings(Repo.settings.value.copy(notifyBadges = it))
+                }
+                IntervalField("Digest every (minutes, 0 = send instantly)", dg, 0, "0 or more") {
+                    dg = it
+                    it.toIntOrNull()?.takeIf { v -> v >= 0 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(digestMinutes = v)) }
+                }
+                SwitchRow("Smart polling (slow down while nothing changes)", s.smartPolling) {
+                    Repo.updateSettings(Repo.settings.value.copy(smartPolling = it))
+                }
+                Text("Smart polling never goes faster than your intervals; it stretches them up to 3-4x when idle and snaps back on any change.", color = Rbx.Offline, fontSize = 11.sp)
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Appearance")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Dark", "Light", "System").forEachIndexed { i, l ->
+                        FilterChip(s.themeMode == i, { Repo.updateSettings(Repo.settings.value.copy(themeMode = i)) }, { Text(l) }, colors = chipColors())
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ACCENTS.forEachIndexed { i, (name, c) ->
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(c))
+                                .clickable { Repo.updateSettings(Repo.settings.value.copy(accent = i)) },
+                            Alignment.Center
+                        ) { if (s.accent == i) Icon(Icons.Filled.Check, name, tint = androidx.compose.ui.graphics.Color.White) }
+                    }
+                }
             }
         }
 

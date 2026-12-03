@@ -1,6 +1,9 @@
 package com.rbxevents.tracker.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.*
+import com.rbxevents.tracker.Repo
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,29 +20,42 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-/** Palette modelled on the Roblox dark UI. */
+val ACCENTS = listOf(
+    "Blue" to 0xFF335FFFL, "Green" to 0xFF00B06FL, "Purple" to 0xFF8B5CF6L, "Pink" to 0xFFEC4899L, "Orange" to 0xFFF97316L
+)
+
+/** Palette modelled on the Roblox UI. Backed by Compose state so theme/accent changes recompose everything. */
 object Rbx {
-    val Bg = Color(0xFF191B1D)
-    val Surface = Color(0xFF232527)
-    val Card = Color(0xFF2F3133)
-    val Blue = Color(0xFF335FFF)
+    var dark by mutableStateOf(true)
+    var accent by mutableStateOf(Color(0xFF335FFF))
+
+    val Bg get() = if (dark) Color(0xFF191B1D) else Color(0xFFF1F3F4)
+    val Surface get() = if (dark) Color(0xFF232527) else Color(0xFFFFFFFF)
+    val Card get() = if (dark) Color(0xFF2F3133) else Color(0xFFE2E5E8)
+    val Text get() = if (dark) Color.White else Color(0xFF191B1D)
+    val Sub get() = if (dark) Color(0xFFBDBEBE) else Color(0xFF55585C)
+    val Offline get() = if (dark) Color(0xFF6B6D70) else Color(0xFF8A8D92)
+    val Blue get() = accent
     val Green = Color(0xFF00B06F)
     val Red = Color(0xFFE5484D)
-    val Sub = Color(0xFFBDBEBE)
-    val Offline = Color(0xFF6B6D70)
 }
 
 @Composable
 fun RbxTheme(content: @Composable () -> Unit) {
+    val s by Repo.settings.collectAsState()
+    val dark = when (s.themeMode) { 0 -> true; 1 -> false; else -> isSystemInDarkTheme() }
+    Rbx.dark = dark
+    Rbx.accent = Color(ACCENTS[s.accent.coerceIn(0, ACCENTS.lastIndex)].second)
+    val scheme = if (dark) darkColorScheme(
+        primary = Rbx.accent, background = Rbx.Bg, surface = Rbx.Surface, surfaceVariant = Rbx.Card,
+        onSurface = Rbx.Text, onBackground = Rbx.Text, onSurfaceVariant = Rbx.Sub, secondaryContainer = Rbx.Card,
+    ) else lightColorScheme(
+        primary = Rbx.accent, onPrimary = Color.White, background = Rbx.Bg, surface = Rbx.Surface, surfaceVariant = Rbx.Card,
+        onSurface = Rbx.Text, onBackground = Rbx.Text, onSurfaceVariant = Rbx.Sub, secondaryContainer = Rbx.Card,
+    )
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Rbx.Blue, background = Rbx.Bg, surface = Rbx.Surface,
-            surfaceVariant = Rbx.Card, onSurface = Color.White, onBackground = Color.White,
-            onSurfaceVariant = Rbx.Sub, secondaryContainer = Rbx.Card,
-        ),
-        shapes = Shapes(
-            small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp)
-        ),
+        colorScheme = scheme,
+        shapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp)),
         content = content
     )
 }
@@ -94,5 +110,5 @@ fun GreenButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
 @Composable
 fun chipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = Rbx.Blue, selectedLabelColor = Color.White,
-    containerColor = Rbx.Card, labelColor = Color.White
+    containerColor = Rbx.Card, labelColor = Rbx.Text
 )

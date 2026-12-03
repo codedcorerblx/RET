@@ -2,19 +2,28 @@ package com.rbxevents.tracker
 
 data class Game(
     val id: Long, val name: String, val description: String, val placeId: Long,
-    val playing: Long, val visits: Long, val favorites: Long, val thumb: String?
+    val playing: Long, val visits: Long, val favorites: Long, val thumb: String?, val created: String = ""
 )
 data class GameRef(val id: Long, val name: String, val placeId: Long)
-data class Person(val id: Long, val name: String, val displayName: String, val role: String, val pinned: Boolean = false, val muted: Boolean = false)
+data class Person(
+    val id: Long, val name: String, val displayName: String, val role: String,
+    val pinned: Boolean = false, val muted: Boolean = false
+)
 data class EventInfo(val gameId: Long, val name: String, val placeId: Long, val jobId: String?)
 data class PresenceInfo(val userId: Long, val online: Boolean, val event: EventInfo?)
 data class Badge(
     val id: Long, val name: String, val description: String, val icon: String?,
     val awarded: Boolean, val awardedDate: String?, val winRate: Double
 )
+data class RecentBadge(val id: Long, val name: String, val universeId: Long, val universeName: String)
 data class Me(val id: Long, val name: String, val displayName: String, val avatar: String?)
 data class Member(val id: Long, val name: String, val displayName: String, val role: String, val avatar: String?)
 data class AlertEntry(val time: Long, val title: String, val text: String)
+data class HistEntry(val userId: Long, val t: Long, val kind: String, val text: String) // kind: online | event
+data class HubEntry(val gameId: Long, val badge: Badge)
+data class HubState(val loading: Boolean = false, val entries: List<HubEntry> = emptyList(), val at: Long = 0, val error: String? = null)
+data class LogLine(val t: Long, val tag: String, val msg: String)
+
 data class AppSettings(
     val notifyNewGames: Boolean = true,
     val notifyStars: Boolean = true,
@@ -23,6 +32,12 @@ data class AppSettings(
     val quietEnabled: Boolean = false,
     val quietStart: Int = 23,
     val quietEnd: Int = 7,
+    val notifyBadges: Boolean = true,
+    val digestMinutes: Int = 0,      // 0 = send immediately
+    val smartPolling: Boolean = true,
+    val themeMode: Int = 0,          // 0 dark, 1 light, 2 system
+    val accent: Int = 0,
 )
 
 const val MIN_INTERVAL = 30
+const val ENDED_AFTER_MS = 6L * 3600 * 1000

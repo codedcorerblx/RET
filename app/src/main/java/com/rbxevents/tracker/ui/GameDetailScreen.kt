@@ -3,6 +3,9 @@ package com.rbxevents.tracker.ui
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +45,11 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
     var err by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableIntStateOf(0) } // 0 all, 1 remaining, 2 done
     var expanded by remember { mutableStateOf(false) }
+    val wish by Repo.wishlist.collectAsState()
+    val watch by Repo.watch.collectAsState()
+    val zero by Repo.zeroSince.collectAsState()
+    var media by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(game.id) { media = runCatching { Api.media(game.id) }.getOrDefault(emptyList()) }
 
     LaunchedEffect(game.id, me?.id) {
         badges = null; err = null
@@ -49,7 +59,8 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
     val fav = game.id in favs
     val b = badges
     val done = b?.count { it.awarded } ?: 0
-    val shown = when (filter) { 1 -> b?.filter { !it.awarded }; 2 -> b?.filter { it.awarded }; else -> b } ?: emptyList()
+    val shown = (when (filter) { 1 -> b?.filter { !it.awarded }; 2 -> b?.filter { it.awarded }; else -> b } ?: emptyList())
+        .sortedByDescending { it.id in wish } // wishlisted first (stable)
 
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -81,7 +92,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                     modifier = Modifier.size(48.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Rbx.Card)
                 ) {
-                    Icon(if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "Favorite", tint = if (fav) Rbx.Red else Color.White)
+                    Icon(if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "Favorite", tint = if (fav) Rbx.Red else Rbx.Text)
                 }
             }
         }
@@ -90,6 +101,44 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                 Mini("Playing", fmtCount(game.playing), Modifier.weight(1f))
                 Mini("Visits", fmtCount(game.visits), Modifier.weight(1f))
                 Mini("Favorites", fmtCount(game.favorites), Modifier.weight(1f))
+            }
+        }
+        item {
+            val age = ageLabel(game.created)
+            val note = buildString {
+                if (age.isNotEmpty()) append("Added ${game.created.take(10)} ($age ago)")
+                if (isEnded(zero, game.id)) append("  ·  probably ended (0 players for 6h+)")
+            }
+            if (note.isNotEmpty()) Text(note, color = Rbx.Offline, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
+        if (media.isNotEmpty()) item {
+            LazyRow(contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(media) { url ->
+                    AsyncImage(
+                        model = url, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.height(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)
+                    )
+                }
+            }
+        }
+        item {
+            val w = watch[game.id]
+            var minTxt by remember(game.id) { mutableStateOf((w?.first ?: 0).toString()) }
+            RCard(Modifier.padding(horizontal = 16.dp)) {
+                SectionTitle("Alerts for this game")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Alert when players reach", Modifier.weight(1f))
+                    OutlinedTextField(
+                        minTxt, { minTxt = it; Repo.setWatch(game.id, it.toIntOrNull() ?: 0, w?.second == true) },
+                        singleLine = true, modifier = Modifier.width(96.dp), placeholder = { Text("off") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Alert when a star/admin joins", Modifier.weight(1f))
+                    Switch(w?.second == true, { Repo.setWatch(game.id, w?.first ?: 0, it) })
+                }
+                Text("0 or empty = off. Works in the background while the monitor is running.", color = Rbx.Offline, fontSize = 11.sp)
             }
         }
         if (game.description.isNotBlank()) item {
@@ -144,6 +193,9 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                     val sub = if (bd.awarded) "Earned ${bd.awardedDate?.take(10) ?: ""}"
                     else "${String.format(Locale.US, "%.1f", bd.winRate * 100)}% of players have it"
                     Text(sub, color = if (bd.awarded) Rbx.Green else Rbx.Offline, fontSize = 11.sp)
+                }
+                IconButton(onClick = { Repo.toggleWishlist(bd.id) }) {
+                    Icon(if (bd.id in wish) Icons.Filled.Star else Icons.Outlined.StarBorder, "Wishlist", tint = if (bd.id in wish) Color(0xFFFFC928) else Rbx.Offline)
                 }
                 if (bd.awarded) Icon(Icons.Filled.CheckCircle, "Earned", tint = Rbx.Green)
             }

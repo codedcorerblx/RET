@@ -57,7 +57,13 @@ object Notifier {
     }
 
     fun starJoined(ctx: Context, p: Person, e: EventInfo) {
-        val role = if (p.role == "ADMIN") "Admin" else if (p.role == "STAR") "Star" else "User"
+        val role = if (p.role == "ADMIN") "Admin" else if (p.role == "STAR") "Star" else "Player"
+        val nid = (100_000 + p.id % 100_000).toInt()
+        val mute = PendingIntent.getBroadcast(
+            ctx, nid + 1,
+            Intent(ctx, ActionReceiver::class.java).setAction(ActionReceiver.MUTE).putExtra("id", p.id).putExtra("nid", nid),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val n = Notification.Builder(ctx, CH_STARS)
             .setSmallIcon(R.drawable.ic_stat_star)
             .setContentTitle("$role ${p.displayName} joined an event")
@@ -65,8 +71,50 @@ object Notifier {
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, "Join", joinIntent(ctx, p.id.toInt(), e.placeId, e.jobId)).build())
+            .addAction(Notification.Action.Builder(null, "Mute 1h", mute).build())
             .build()
-        post(ctx, (100_000 + p.id % 100_000).toInt(), n)
+        post(ctx, nid, n)
+    }
+
+    fun threshold(ctx: Context, g: Game) {
+        val n = Notification.Builder(ctx, CH_GAMES)
+            .setSmallIcon(R.drawable.ic_stat_star)
+            .setContentTitle("${g.name} is getting busy")
+            .setContentText("${g.playing} players right now")
+            .setContentIntent(openApp(ctx)).setAutoCancel(true)
+            .addAction(Notification.Action.Builder(null, "Join", joinIntent(ctx, (g.id % 90_000).toInt() + 5, g.placeId, null)).build())
+            .build()
+        post(ctx, (g.id % 90_000).toInt() + 9_000, n)
+    }
+
+    fun badge(ctx: Context, name: String, game: String) {
+        val n = Notification.Builder(ctx, CH_GAMES)
+            .setSmallIcon(R.drawable.ic_stat_star)
+            .setContentTitle("Badge earned!")
+            .setContentText("$name - $game")
+            .setContentIntent(openApp(ctx)).setAutoCancel(true).build()
+        post(ctx, name.hashCode(), n)
+    }
+
+    fun digest(ctx: Context, lines: List<String>) {
+        val style = Notification.InboxStyle()
+        lines.takeLast(6).forEach { style.addLine(it) }
+        val n = Notification.Builder(ctx, CH_GAMES)
+            .setSmallIcon(R.drawable.ic_stat_star)
+            .setContentTitle("${lines.size} event updates")
+            .setContentText(lines.last())
+            .setStyle(style)
+            .setContentIntent(openApp(ctx)).setAutoCancel(true).build()
+        post(ctx, 7001, n)
+    }
+
+    fun test(ctx: Context) {
+        val n = Notification.Builder(ctx, CH_STARS)
+            .setSmallIcon(R.drawable.ic_stat_star)
+            .setContentTitle("Test notification")
+            .setContentText("If you can read this, notifications work.")
+            .setContentIntent(openApp(ctx)).setAutoCancel(true).build()
+        post(ctx, 7002, n)
     }
 
     fun serviceNotification(ctx: Context): Notification =

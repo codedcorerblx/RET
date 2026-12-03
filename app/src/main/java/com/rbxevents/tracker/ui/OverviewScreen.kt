@@ -1,6 +1,7 @@
 package com.rbxevents.tracker.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,7 +22,7 @@ import com.rbxevents.tracker.fmtDuration
 import com.rbxevents.tracker.joinGame
 
 @Composable
-fun OverviewScreen(onLogin: () -> Unit) {
+fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit) {
     val me by Repo.me.collectAsState()
     val alerts by Repo.alerts.collectAsState()
     val games by Repo.games.collectAsState()
@@ -30,6 +31,7 @@ fun OverviewScreen(onLogin: () -> Unit) {
     val av by Repo.avatars.collectAsState()
     val play by Repo.playByGame.collectAsState()
     val err by Repo.error.collectAsState()
+    val comp by Repo.completion.collectAsState()
     val ctx = LocalContext.current
 
     val live = people.filter { pres[it.id]?.event != null }
@@ -68,6 +70,21 @@ fun OverviewScreen(onLogin: () -> Unit) {
                 Stat("Event games", games.size.toString(), Modifier.weight(1f))
                 Stat("In events now", live.size.toString(), Modifier.weight(1f))
                 Stat("Online", if (me == null) "–" else onlineCount.toString(), Modifier.weight(1f))
+            }
+        }
+
+        if (me != null) item {
+            RCard(Modifier.clickable { onHub() }) {
+                val done = comp.values.sumOf { it.first }
+                val tot = comp.values.sumOf { it.second }
+                val perfect = comp.values.count { it.first == it.second }
+                Text("Badge progress", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (tot == 0) Text("Open the badge hub to scan all event games.", color = Rbx.Sub, fontSize = 13.sp)
+                else {
+                    Text("$done / $tot badges · $perfect games at 100%", color = Rbx.Sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    LinearProgressIndicator(progress = { done.toFloat() / tot }, color = Rbx.Green, trackColor = Rbx.Card, modifier = Modifier.fillMaxWidth().height(8.dp))
+                }
+                Text("Open badge hub ›", color = Rbx.Blue, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }
         }
 

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Event Tracker</string>
+    <string name="widget_desc">Stars in events and the newest game</string>
 </resources>

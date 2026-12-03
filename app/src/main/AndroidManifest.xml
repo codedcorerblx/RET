@@ -28,6 +28,22 @@
             </intent-filter>
         </activity>
 
+        <receiver android:name=".ActionReceiver" android:exported="false" />
+
+        <receiver android:name=".EventWidget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/event_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".MonitorTile"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_star"
+            android:label="Event alerts"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+
         <service
             android:name=".MonitorService"
             android:exported="false"
