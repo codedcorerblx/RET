@@ -269,6 +269,9 @@ fun SettingsScreen(onLogin: () -> Unit) {
                         value = opacity, onValueChange = { opacity = it }, valueRange = 30f..100f,
                         onValueChangeFinished = { Repo.updateSettings(Repo.settings.value.copy(overlayOpacity = opacity.toInt())) }
                     )
+                    SwitchRow("Tap opens a 4-button radial menu", s.overlayRadial) {
+                        Repo.updateSettings(Repo.settings.value.copy(overlayRadial = it))
+                    }
                     SwitchRow("Only show while Roblox is open", s.overlayOnlyRoblox) {
                         Repo.updateSettings(Repo.settings.value.copy(overlayOnlyRoblox = it))
                     }
@@ -280,7 +283,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                         ) { Text("Grant usage access") }
                     }
                 }
-                Text("Tap the bubble to expand it, drag to move it (it snaps to an edge), long-press to hide it for an hour.", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                Text("Tap the bubble to fan out its menu (join latest star, live now, badges, mute 1h). Drag to move it (it snaps to an edge); long-press to hide it for an hour.", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
 

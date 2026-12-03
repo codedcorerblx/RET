@@ -47,6 +47,8 @@ object Repo {
     val update = MutableStateFlow<UpdateInfo?>(null)
     val updateMsg = MutableStateFlow<String?>(null)
     val overlayRunning = MutableStateFlow(false)
+    /** Epoch ms until which every notification is silenced (set from the bubble menu). */
+    val muteAllUntil = MutableStateFlow(0L)
 
     // debug
     val log = MutableStateFlow<List<LogLine>>(emptyList())
@@ -210,6 +212,7 @@ object Repo {
     }
 
     private fun deliver(line: String, post: () -> Unit) {
+        if (System.currentTimeMillis() < muteAllUntil.value) { d("notify", "suppressed (muted from bubble): $line"); return }
         if (inQuietHours()) { d("notify", "suppressed (quiet hours): $line"); return }
         if (settings.value.digestMinutes > 0) {
             synchronized(pending) { pending.add(line) }
@@ -218,6 +221,15 @@ object Repo {
             post()
             d("notify", "sent: $line")
         }
+    }
+
+    fun muteAllActive() = System.currentTimeMillis() < muteAllUntil.value
+
+    /** @return true when alerts are now muted */
+    fun toggleMuteAll(minutes: Int = 60): Boolean {
+        muteAllUntil.value = if (muteAllActive()) 0L else System.currentTimeMillis() + minutes * 60_000L
+        d("mute", if (muteAllActive()) "all alerts muted for $minutes min" else "alerts unmuted")
+        return muteAllActive()
     }
 
     fun pendingCount() = synchronized(pending) { pending.size }

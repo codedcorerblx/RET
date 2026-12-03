@@ -1,5 +1,7 @@
 package com.rbxevents.tracker
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Service
 import android.app.usage.UsageEvents
@@ -19,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -34,6 +37,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Floating bubble drawn over other apps. Tap = expand the "who's in an event" panel,
@@ -55,6 +60,15 @@ class OverlayService : Service() {
     private var lastScan = 0L
     private var lastCount = 0
     private var builtSize = -1
+
+    // radial menu + panel mode
+    private class Sat(val view: FrameLayout, val lp: WindowManager.LayoutParams, val sx: Int, val sy: Int, val tx: Int, val ty: Int)
+    private var menuOpen = false
+    private val sats = mutableListOf<Sat>()
+    private var satBadge: TextView? = null
+    private var panelMode = "live" // live | badges
+    private var badgeView: BadgeView? = null
+    private val autoClose = Runnable { closeMenu() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -143,7 +157,7 @@ class OverlayService : Service() {
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - dragDownX
                 val dy = e.rawY - dragDownY
-                if (!moved && (abs(dx) > dp(6) || abs(dy) > dp(6))) { moved = true; main.removeCallbacks(longPress); closePanel() }
+                if (!moved && (abs(dx) > dp(6) || abs(dy) > dp(6))) { moved = true; main.removeCallbacks(longPress); closePanel(); closeMenu() }
                 if (moved) {
                     lp.x = (startX + dx).toInt()
                     lp.y = (startY + dy).toInt()
@@ -153,7 +167,7 @@ class OverlayService : Service() {
             }
             MotionEvent.ACTION_UP -> {
                 main.removeCallbacks(longPress)
-                if (!longPressed) { if (moved) snap(lp) else togglePanel() }
+                if (!longPressed) { if (moved) snap(lp) else onBubbleTap() }
                 true
             }
             MotionEvent.ACTION_CANCEL -> { main.removeCallbacks(longPress); true }
@@ -189,6 +203,7 @@ class OverlayService : Service() {
     private fun hideFor(minutes: Int) {
         hiddenUntil = System.currentTimeMillis() + minutes * 60_000L
         closePanel()
+        closeMenu()
         bubble?.visibility = View.GONE
         Toast.makeText(this, "Bubble hidden for $minutes min", Toast.LENGTH_SHORT).show()
         Repo.d("overlay", "hidden for $minutes min")
@@ -196,6 +211,7 @@ class OverlayService : Service() {
 
     private fun onCount(n: Int) {
         countView?.apply { text = n.toString(); visibility = if (n > 0) View.VISIBLE else View.GONE }
+        satBadge?.apply { text = n.toString(); visibility = if (n > 0) View.VISIBLE else View.GONE }
         if (n > lastCount) { // pulse when someone new joins an event
             bubble?.animate()?.scaleX(1.3f)?.scaleY(1.3f)?.setDuration(150)?.withEndAction {
                 bubble?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(150)?.start()
@@ -253,9 +269,10 @@ class OverlayService : Service() {
         val grey = 0xFFBDBEBE.toInt()
 
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        head.addView(tv("Event Tracker", 15f, white, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(tv(if (panelMode == "badges") "Badges" else "Event Tracker", 15f, white, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(tv("✕", 16f, grey).apply { setOnClickListener { closePanel() }; setPadding(dp(8), 0, 0, 0) })
         p.addView(head)
+        if (panelMode == "badges") { badgesBody(p, white, grey); addFooter(p); return }
 
         val live = liveList()
         if (live.isEmpty()) {
@@ -283,6 +300,10 @@ class OverlayService : Service() {
             p.addView(row)
         }
 
+        addFooter(p)
+    }
+
+    private fun addFooter(p: LinearLayout) {
         val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
         foot.addView(pill("Open app", 0xFF3A3D40.toInt()) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); closePanel()
@@ -290,6 +311,187 @@ class OverlayService : Service() {
         foot.addView(pill("Hide 1h", 0xFF3A3D40.toInt()) { hideFor(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
         foot.addView(pill("Turn off", 0xFF5A2A2E.toInt()) { Repo.updateSettings(Repo.settings.value.copy(overlayEnabled = false)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
         p.addView(foot)
+    }
+
+    // ---------- radial menu ----------
+
+    private fun onBubbleTap() {
+        if (panel != null) { closePanel(); return }
+        if (System.currentTimeMillis() - closedAt < 300) return // the tap that just dismissed the panel
+        if (!Repo.settings.value.overlayRadial) { panelMode = "live"; openPanel(); return }
+        if (menuOpen) closeMenu() else openMenu()
+    }
+
+    private fun openMenu() {
+        val blp = bubbleLp ?: return
+        val dm = resources.displayMetrics
+        val satSize = (bubbleSize * 0.72f).toInt().coerceAtLeast(dp(34))
+        val radius = bubbleSize / 2 + satSize / 2 + dp(10)
+        val cx = blp.x + bubbleSize / 2
+        val cy = blp.y + bubbleSize / 2
+        val onLeft = cx < dm.widthPixels / 2
+        // Fan away from the edge we're docked to; tilt the arc when we're near the top/bottom.
+        val tilt = when { cy < radius + satSize -> 40.0; cy > dm.heightPixels - radius - satSize -> -40.0; else -> 0.0 }
+        val defs = listOf("▶" to "Join latest star", "👥" to "Live now", "🏆" to "Badges", "🔕" to "Mute 1h")
+        listOf(-67.5, -22.5, 22.5, 67.5).forEachIndexed { i, deg ->
+            val a = Math.toRadians(deg + tilt)
+            val tx = (cx + (radius * cos(a)).toInt() * (if (onLeft) 1 else -1) - satSize / 2).coerceIn(0, dm.widthPixels - satSize)
+            val ty = (cy + (radius * sin(a)).toInt() - satSize / 2).coerceIn(0, dm.heightPixels - satSize)
+            val sx = cx - satSize / 2
+            val sy = cy - satSize / 2
+            val v = FrameLayout(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2F3133.toInt()); setStroke(dp(2), accent()) }
+                elevation = dp(6).toFloat()
+                alpha = 0f
+                contentDescription = defs[i].second
+                setOnClickListener { onSat(i) }
+            }
+            v.addView(TextView(this).apply { text = defs[i].first; textSize = if (satSize < dp(40)) 14f else 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (i == 1) {
+                val b = TextView(this).apply {
+                    textSize = 9f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE5484D.toInt()) }
+                    val n = liveList().size; text = n.toString(); visibility = if (n > 0) View.VISIBLE else View.GONE
+                }
+                v.addView(b, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP or Gravity.END))
+                satBadge = b
+            }
+            var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            if (i == 0) { // one satellite listens for taps outside to fold the menu back up
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                v.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE && !hitsOurs(e.rawX, e.rawY)) { closeMenu(); true } else false }
+            }
+            val lp = WindowManager.LayoutParams(satSize, satSize, type(), flags, PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.START; x = sx; y = sy
+            }
+            wm.addView(v, lp)
+            sats.add(Sat(v, lp, sx, sy, tx, ty))
+        }
+        menuOpen = true
+        styleMute()
+        bubble?.animate()?.rotation(36f)?.setDuration(180)?.start()
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 240
+            interpolator = OvershootInterpolator(1.3f)
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                sats.forEach { s ->
+                    s.lp.x = (s.sx + (s.tx - s.sx) * t).toInt()
+                    s.lp.y = (s.sy + (s.ty - s.sy) * t).toInt()
+                    s.view.alpha = t.coerceIn(0f, 1f)
+                    runCatching { wm.updateViewLayout(s.view, s.lp) }
+                }
+            }
+        }.start()
+        main.removeCallbacks(autoClose)
+        main.postDelayed(autoClose, 6000)
+    }
+
+    private fun closeMenu(animate: Boolean = true) {
+        if (!menuOpen) return
+        menuOpen = false
+        main.removeCallbacks(autoClose)
+        val list = sats.toList()
+        sats.clear()
+        satBadge = null
+        bubble?.animate()?.rotation(0f)?.setDuration(150)?.start()
+        if (!animate) { list.forEach { runCatching { wm.removeView(it.view) } }; return }
+        ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 140
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                list.forEach { s ->
+                    s.lp.x = (s.sx + (s.tx - s.sx) * t).toInt()
+                    s.lp.y = (s.sy + (s.ty - s.sy) * t).toInt()
+                    s.view.alpha = t.coerceIn(0f, 1f)
+                    runCatching { wm.updateViewLayout(s.view, s.lp) }
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) { list.forEach { runCatching { wm.removeView(it.view) } } }
+            })
+        }.start()
+    }
+
+    private fun hitsOurs(x: Float, y: Float): Boolean {
+        val b = bubbleLp
+        if (b != null && x >= b.x && x <= b.x + bubbleSize && y >= b.y && y <= b.y + bubbleSize) return true
+        return sats.any { x >= it.lp.x && x <= it.lp.x + it.lp.width && y >= it.lp.y && y <= it.lp.y + it.lp.height }
+    }
+
+    private fun styleMute() {
+        val s = sats.getOrNull(3) ?: return
+        (s.view.background as? GradientDrawable)?.setColor(if (Repo.muteAllActive()) 0xFF8A2A31.toInt() else 0xFF2F3133.toInt())
+    }
+
+    private fun onSat(i: Int) {
+        main.removeCallbacks(autoClose)
+        main.postDelayed(autoClose, 6000)
+        when (i) {
+            0 -> {
+                // the star who joined an event most recently (falls back to whoever is live)
+                val best = liveList().maxByOrNull { (p, _) -> Repo.history.value.lastOrNull { it.userId == p.id && it.kind == "event" }?.t ?: 0L }
+                if (best == null) Toast.makeText(this, "No stars or admins in events right now", Toast.LENGTH_SHORT).show()
+                else { joinGame(this, best.second.placeId, best.second.jobId); closeMenu() }
+            }
+            1 -> { closeMenu(); panelMode = "live"; openPanel() }
+            2 -> { closeMenu(); panelMode = "badges"; openPanel(); loadBadges() }
+            3 -> {
+                val on = Repo.toggleMuteAll(60)
+                Toast.makeText(this, if (on) "All alerts muted for 1 hour" else "Alerts unmuted", Toast.LENGTH_SHORT).show()
+                styleMute()
+            }
+        }
+    }
+
+    // ---------- badge checklist panel ----------
+
+    /** The game you're in right now (from your own presence); falls back to the newest event game. */
+    private fun loadBadges() {
+        val me = Repo.me.value
+        if (me == null) { badgeView = null; rebuildPanel(); return }
+        val mine = Repo.presence.value[me.id]?.event
+        val target: Triple<Long, String, String>? = if (mine != null) Triple(mine.gameId, mine.name, "")
+        else Repo.games.value.maxByOrNull { it.created }?.let { Triple(it.id, it.name, "  (not in an event - showing newest)") }
+        if (target == null) { badgeView = null; rebuildPanel(); return }
+        val base = BadgeView(target.first, target.second, target.third, null, null)
+        badgeView = base
+        rebuildPanel()
+        Repo.scope.launch(Dispatchers.Main) {
+            badgeView = try { base.copy(list = Api.badges(target.first, me.id)) } catch (e: Exception) { base.copy(error = e.message ?: "failed") }
+            if (panel != null && panelMode == "badges") rebuildPanel()
+        }
+    }
+
+    private fun badgesBody(p: LinearLayout, white: Int, grey: Int) {
+        val bv = badgeView
+        val pad = { t: TextView -> t.apply { setPadding(0, dp(10), 0, dp(4)) } }
+        when {
+            Repo.me.value == null -> p.addView(pad(tv("Log in to see your badges", 13f, grey)))
+            bv == null -> p.addView(pad(tv("No event game found yet", 13f, grey)))
+            bv.error != null -> p.addView(pad(tv("Couldn't load badges: ${bv.error}", 12f, 0xFFE5484D.toInt())))
+            bv.list == null -> {
+                p.addView(pad(tv("${bv.gameName}${bv.note}", 12f, grey)))
+                p.addView(tv("Loading…", 13f, white))
+            }
+            else -> {
+                val done = bv.list.count { it.awarded }
+                p.addView(pad(tv("${bv.gameName}${bv.note}", 12f, grey)))
+                p.addView(tv("$done / ${bv.list.size} earned", 14f, white, true))
+                val wish = Repo.wishlist.value
+                val remaining = bv.list.filter { !it.awarded }.sortedByDescending { it.id in wish }
+                if (remaining.isEmpty()) p.addView(tv("All badges earned!", 13f, 0xFF00B06F.toInt()).apply { setPadding(0, dp(8), 0, 0) })
+                remaining.take(8).forEach { b ->
+                    p.addView(tv((if (b.id in wish) "★ " else "☐ ") + b.name, 13f, white).apply {
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, dp(7), 0, 0)
+                        setOnClickListener { openUrl(this@OverlayService, "https://www.roblox.com/badges/${b.id}") }
+                    })
+                }
+                if (remaining.size > 8) p.addView(tv("+${remaining.size - 8} more in the badge hub", 11f, grey).apply { setPadding(0, dp(6), 0, 0) })
+            }
+        }
     }
 
     // ---------- observation / visibility ----------
@@ -317,7 +519,8 @@ class OverlayService : Service() {
         if (s.overlayOnlyRoblox && usage) withContext(Dispatchers.Default) { scanForeground() }
         val visible = System.currentTimeMillis() >= hiddenUntil && (!s.overlayOnlyRoblox || !usage || inRoblox)
         bubble?.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible) closePanel()
+        if (!visible) { closePanel(); closeMenu() }
+        styleMute()
     }
 
     /** Tracks the foreground app from usage events (ignores the system shade so pulling it down doesn't hide the bubble). */
@@ -338,6 +541,7 @@ class OverlayService : Service() {
     }
 
     private fun removeViews() {
+        closeMenu(animate = false)
         closePanel()
         bubble?.let { runCatching { wm.removeView(it) } }
         bubble = null
@@ -352,3 +556,5 @@ class OverlayService : Service() {
         super.onDestroy()
     }
 }
+
+private data class BadgeView(val gameId: Long, val gameName: String, val note: String, val list: List<Badge>?, val error: String?)

@@ -42,6 +42,7 @@ data class AppSettings(
     val overlaySize: Int = 1,        // 0 small, 1 medium, 2 large
     val overlayOpacity: Int = 90,    // percent
     val overlayOnlyRoblox: Boolean = false,
+    val overlayRadial: Boolean = true,   // tap opens the 4-button radial menu (off = straight to the panel)
 )
 
 const val MIN_INTERVAL = 30
