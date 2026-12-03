@@ -117,6 +117,14 @@ object Notifier {
         post(ctx, 7002, n)
     }
 
+    fun overlayNotification(ctx: Context): Notification =
+        Notification.Builder(ctx, CH_SERVICE)
+            .setSmallIcon(R.drawable.ic_stat_star)
+            .setContentTitle("Floating bubble is on")
+            .setContentIntent(openApp(ctx))
+            .setOngoing(true)
+            .build()
+
     fun serviceNotification(ctx: Context): Notification =
         Notification.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_star)

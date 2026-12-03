@@ -71,6 +71,7 @@ fun AppRoot() {
     var showLogin by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     var showHub by remember { mutableStateOf(false) }
+    var showTimeline by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
 
@@ -86,8 +87,11 @@ fun AppRoot() {
         }
     }
 
-    BackHandler(enabled = showLogin || showAdd || showHub || selected != null) {
-        when { showLogin -> showLogin = false; showAdd -> showAdd = false; selected != null -> selected = null; else -> showHub = false }
+    BackHandler(enabled = showLogin || showAdd || showHub || showTimeline || selected != null) {
+        when {
+            showLogin -> showLogin = false; showAdd -> showAdd = false; selected != null -> selected = null
+            showTimeline -> showTimeline = false; else -> showHub = false
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = Rbx.Bg, contentColor = Rbx.Text) {
@@ -99,6 +103,7 @@ fun AppRoot() {
             showAdd -> AddPeopleScreen { showAdd = false }
             selected != null -> GameDetailScreen(selected!!, onBack = { selected = null }, onLogin = { showLogin = true })
             showHub -> BadgeHubScreen(onBack = { showHub = false }, onLogin = { showLogin = true })
+            showTimeline -> TimelineScreen(onBack = { showTimeline = false })
             else -> Scaffold(
                 containerColor = Rbx.Bg,
                 bottomBar = {
@@ -119,7 +124,7 @@ fun AppRoot() {
             ) { pad ->
                 Box(Modifier.padding(pad)) {
                     when (tab) {
-                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true })
+                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true }, onTimeline = { showTimeline = true })
                         1 -> GamesScreen(onOpen = { Repo.markSeen(it.id); selected = it }, onHub = { showHub = true })
                         2 -> PeopleScreen(onAdd = { showAdd = true }, onLogin = { showLogin = true })
                         3 -> SettingsScreen(onLogin = { showLogin = true })

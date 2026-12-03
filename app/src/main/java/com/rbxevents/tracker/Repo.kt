@@ -43,6 +43,9 @@ object Repo {
     val zeroSince = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val history = MutableStateFlow<List<HistEntry>>(emptyList())
     val hub = MutableStateFlow(HubState())
+    val update = MutableStateFlow<UpdateInfo?>(null)
+    val updateMsg = MutableStateFlow<String?>(null)
+    val overlayRunning = MutableStateFlow(false)
 
     // debug
     val log = MutableStateFlow<List<LogLine>>(emptyList())
@@ -156,6 +159,8 @@ object Repo {
         refreshGames()
         loadAvatars()
         ensureService()
+        ensureOverlay()
+        scope.launch { checkUpdate(manual = false) }
     }
 
     fun ensureService() {
@@ -170,6 +175,28 @@ object Repo {
         settings.value = s
         store.save(s)
         ensureService()
+        ensureOverlay()
+    }
+
+    fun ensureOverlay() {
+        val want = settings.value.overlayEnabled && android.provider.Settings.canDrawOverlays(app)
+        val i = Intent(app, OverlayService::class.java)
+        runCatching { if (want) app.startForegroundService(i) else app.stopService(i) }
+        d("overlay", if (want) "start requested" else "stop requested")
+    }
+
+    suspend fun checkUpdate(manual: Boolean) {
+        if (!manual && System.currentTimeMillis() - store.lastUpdateCheck < 12 * 3600_000L) return
+        updateMsg.value = if (manual) "Checking…" else null
+        Updater.check().onSuccess {
+            store.lastUpdateCheck = System.currentTimeMillis()
+            update.value = it
+            updateMsg.value = if (it == null) "You're up to date." else "Build ${it.code} is available."
+            d("update", updateMsg.value ?: "")
+        }.onFailure {
+            updateMsg.value = if (manual) "Update check failed: ${it.message}" else null
+            d("update", "check failed: ${it.message}")
+        }
     }
 
     // ---------- notification routing (quiet hours + digest) ----------
@@ -258,7 +285,7 @@ object Repo {
         newGameIds.value = newGameIds.value + new.map { it.id }
         store.newIds = newGameIds.value
         new.forEach {
-            addAlert("New event game", it.name)
+            addAlert("New event game", it.name, "game")
             if (settings.value.notifyNewGames) deliver("New game: ${it.name}") { Notifier.newGame(app, it) }
         }
         refreshGames()
@@ -289,7 +316,7 @@ object Repo {
             val game = g.firstOrNull { it.id == id } ?: continue
             if (game.playing >= min && id !in above) {
                 above.add(id)
-                addAlert("${game.name} is busy", "${game.playing} players (alert at $min)")
+                addAlert("${game.name} is busy", "${game.playing} players (alert at $min)", "game")
                 deliver("${game.name}: ${game.playing} players") { Notifier.threshold(app, game) }
             } else if (game.playing < min * 0.8) above.remove(id)
         }
@@ -359,7 +386,7 @@ object Repo {
         val eventIds = store.cachedGames.map { it.id }.toSet()
         val mine = fresh.filter { it.universeId in eventIds }
         mine.forEach {
-            addAlert("Badge earned", "${it.name} - ${it.universeName}")
+            addAlert("Badge earned", "${it.name} - ${it.universeName}", "badge")
             if (settings.value.notifyBadges) deliver("Badge: ${it.name}") { Notifier.badge(app, it.name, it.universeName) }
         }
         if (mine.isNotEmpty()) refreshHub()
@@ -395,7 +422,7 @@ object Repo {
                     if (o?.event?.gameId == ev.gameId) continue
                     addHistory(p.id, "event", ev.name)
                     if (p.muted || isTempMuted(p.id)) continue
-                    addAlert("${p.displayName} joined an event", ev.name)
+                    addAlert("${p.displayName} joined an event", ev.name, "star")
                     val gameWatch = watch.value[ev.gameId]?.second == true
                     if (s.notifyStars || gameWatch) deliver("${p.displayName} -> ${ev.name}") { Notifier.starJoined(app, p, ev) }
                 }
@@ -455,8 +482,8 @@ object Repo {
 
     // ---------- alerts ----------
 
-    fun addAlert(title: String, text: String) {
-        val l = (listOf(AlertEntry(System.currentTimeMillis(), title, text)) + alerts.value).take(50)
+    fun addAlert(title: String, text: String, kind: String = "info") {
+        val l = (listOf(AlertEntry(System.currentTimeMillis(), title, text, kind)) + alerts.value).take(500)
         alerts.value = l
         store.alerts = l
     }
@@ -473,7 +500,7 @@ object Repo {
     fun simulateNewGame() {
         val g = games.value.firstOrNull() ?: return
         val fake = GameRef(g.id, "[TEST] ${g.name}", g.placeId)
-        addAlert("New event game (test)", fake.name)
+        addAlert("New event game (test)", fake.name, "game")
         deliver("Test game: ${fake.name}") { Notifier.newGame(app, fake) }
     }
 

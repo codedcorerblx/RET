@@ -18,7 +18,8 @@ data class Badge(
 data class RecentBadge(val id: Long, val name: String, val universeId: Long, val universeName: String)
 data class Me(val id: Long, val name: String, val displayName: String, val avatar: String?)
 data class Member(val id: Long, val name: String, val displayName: String, val role: String, val avatar: String?)
-data class AlertEntry(val time: Long, val title: String, val text: String)
+data class AlertEntry(val time: Long, val title: String, val text: String, val kind: String = "info") // kind: game | star | badge | info
+data class UpdateInfo(val code: Int, val name: String, val apkUrl: String?, val pageUrl: String)
 data class HistEntry(val userId: Long, val t: Long, val kind: String, val text: String) // kind: online | event
 data class HubEntry(val gameId: Long, val badge: Badge)
 data class HubState(val loading: Boolean = false, val entries: List<HubEntry> = emptyList(), val at: Long = 0, val error: String? = null)
@@ -37,6 +38,10 @@ data class AppSettings(
     val smartPolling: Boolean = true,
     val themeMode: Int = 0,          // 0 dark, 1 light, 2 system
     val accent: Int = 0,
+    val overlayEnabled: Boolean = false,
+    val overlaySize: Int = 1,        // 0 small, 1 medium, 2 large
+    val overlayOpacity: Int = 90,    // percent
+    val overlayOnlyRoblox: Boolean = false,
 )
 
 const val MIN_INTERVAL = 30

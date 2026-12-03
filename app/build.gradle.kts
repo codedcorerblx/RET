@@ -4,10 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Signing: repo secrets (KEYSTORE_FILE env) win; otherwise the committed signing/ci-release.jks is used,
-// so every CI build carries the SAME key and installs as an update over the previous one.
-val ciKeystore = rootProject.file("signing/ci-release.jks")
-val releaseKeystore: String? = System.getenv("KEYSTORE_FILE") ?: ciKeystore.takeIf { it.exists() }?.absolutePath
+// Signing: the workflow decodes your KEYSTORE_BASE64 secret and exports KEYSTORE_FILE, KEYSTORE_PASSWORD,
+// KEY_ALIAS and KEY_PASSWORD. Without them (e.g. a fork) the build falls back to the debug key.
+val releaseKeystore: String? = System.getenv("KEYSTORE_FILE")
 val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
@@ -20,6 +19,8 @@ android {
         targetSdk = 35
         versionCode = runNumber
         versionName = "1.1.$runNumber"
+        // Baked in by CI so the in-app update check knows which repo to ask.
+        buildConfigField("String", "GITHUB_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -27,9 +28,9 @@ android {
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = file(releaseKeystore)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "eventtracker"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "eventtracker"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "eventtracker"
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
     }
@@ -48,7 +49,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging { jniLibs.useLegacyPackaging = false }
 }
 

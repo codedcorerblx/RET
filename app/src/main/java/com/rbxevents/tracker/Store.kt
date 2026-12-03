@@ -15,7 +15,9 @@ class Store(ctx: Context) {
         quietEnabled = p.getBoolean("qe", false),
         quietStart = p.getInt("qs", 23).coerceIn(0, 23), quietEnd = p.getInt("qend", 7).coerceIn(0, 23),
         notifyBadges = p.getBoolean("nbd", true), digestMinutes = p.getInt("dg", 0).coerceAtLeast(0),
-        smartPolling = p.getBoolean("sp", true), themeMode = p.getInt("tm", 0), accent = p.getInt("ac", 0)
+        smartPolling = p.getBoolean("sp", true), themeMode = p.getInt("tm", 0), accent = p.getInt("ac", 0),
+        overlayEnabled = p.getBoolean("ov", false), overlaySize = p.getInt("os", 1).coerceIn(0, 2),
+        overlayOpacity = p.getInt("oa", 90).coerceIn(30, 100), overlayOnlyRoblox = p.getBoolean("orb", false)
     )
 
     fun save(s: AppSettings) {
@@ -23,7 +25,9 @@ class Store(ctx: Context) {
             .putInt("gi", s.gamesInterval).putInt("pi", s.presenceInterval)
             .putBoolean("qe", s.quietEnabled).putInt("qs", s.quietStart).putInt("qend", s.quietEnd)
             .putBoolean("nbd", s.notifyBadges).putInt("dg", s.digestMinutes).putBoolean("sp", s.smartPolling)
-            .putInt("tm", s.themeMode).putInt("ac", s.accent).apply()
+            .putInt("tm", s.themeMode).putInt("ac", s.accent)
+            .putBoolean("ov", s.overlayEnabled).putInt("os", s.overlaySize).putInt("oa", s.overlayOpacity)
+            .putBoolean("orb", s.overlayOnlyRoblox).apply()
     }
 
     var seeded: Boolean
@@ -123,6 +127,16 @@ class Store(ctx: Context) {
 
     fun setWidget(live: String, newest: String) { p.edit().putString("w_live", live).putString("w_new", newest).apply() }
 
+    var overlayLeft: Boolean
+        get() = p.getBoolean("oleft", false)
+        set(v) { p.edit().putBoolean("oleft", v).apply() }
+    var overlayY: Int
+        get() = p.getInt("oy", 300)
+        set(v) { p.edit().putInt("oy", v).apply() }
+    var lastUpdateCheck: Long
+        get() = p.getLong("lastupd", 0L)
+        set(v) { p.edit().putLong("lastupd", v).apply() }
+
     var cachedGames: List<GameRef>
         get() = runCatching {
             JSONArray(p.getString("cached", "[]")).objs().map { GameRef(it.getLong("id"), it.str("name"), it.optLong("p")) }
@@ -149,10 +163,10 @@ class Store(ctx: Context) {
 
     var alerts: List<AlertEntry>
         get() = runCatching {
-            JSONArray(p.getString("alerts", "[]")).objs().map { AlertEntry(it.getLong("t"), it.str("a"), it.str("b")) }
+            JSONArray(p.getString("alerts", "[]")).objs().map { AlertEntry(it.getLong("t"), it.str("a"), it.str("b"), it.str("k").ifEmpty { "info" }) }
         }.getOrDefault(emptyList())
         set(v) {
-            val a = JSONArray(); v.forEach { a.put(JSONObject().put("t", it.time).put("a", it.title).put("b", it.text)) }
+            val a = JSONArray(); v.forEach { a.put(JSONObject().put("t", it.time).put("a", it.title).put("b", it.text).put("k", it.kind)) }
             p.edit().putString("alerts", a.toString()).apply()
         }
 

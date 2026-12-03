@@ -1,0 +1,354 @@
+package com.rbxevents.tracker
+
+import android.animation.ValueAnimator
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.rbxevents.tracker.ui.ACCENTS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+/**
+ * Floating bubble drawn over other apps. Tap = expand the "who's in an event" panel,
+ * drag = move (snaps to the nearest edge), long-press = hide for an hour.
+ * Built with plain Views (no Compose) because a Service has no lifecycle owner for ComposeView.
+ */
+class OverlayService : Service() {
+    private lateinit var wm: WindowManager
+    private val main = Handler(Looper.getMainLooper())
+    private var bubble: FrameLayout? = null
+    private var bubbleLp: WindowManager.LayoutParams? = null
+    private var bubbleSize = 0
+    private var countView: TextView? = null
+    private var panel: LinearLayout? = null
+    private var job: Job? = null
+    private var hiddenUntil = 0L
+    private var closedAt = 0L
+    private var inRoblox = true
+    private var lastScan = 0L
+    private var lastCount = 0
+    private var builtSize = -1
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Repo.init(this)
+        val n = Notifier.overlayNotification(this)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(2, n)
+        if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+        if (bubble == null) { // idempotent: repeated start commands just keep the existing bubble
+            wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            buildBubble()
+            job = Repo.scope.launch(Dispatchers.Main) { observe() }
+        }
+        Repo.overlayRunning.value = true
+        Repo.d("overlay", "bubble shown")
+        return START_STICKY
+    }
+
+    // ---------- helpers ----------
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun type() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    private fun accent() = ACCENTS[Repo.settings.value.accent.coerceIn(0, ACCENTS.lastIndex)].second.toInt()
+    private fun round(color: Int, radiusDp: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radiusDp).toFloat() }
+
+    private fun tv(text: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        this.text = text; textSize = sp; setTextColor(color)
+        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }
+
+    private fun pill(text: String, bg: Int, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text; textSize = 12f; setTextColor(Color.WHITE)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        background = round(bg, 8)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun liveList() = Repo.people.value.mapNotNull { p -> Repo.presence.value[p.id]?.event?.let { p to it } }
+
+    // ---------- bubble ----------
+
+    private fun buildBubble() {
+        val s = Repo.settings.value
+        builtSize = s.overlaySize
+        bubbleSize = dp(when (s.overlaySize) { 0 -> 44; 2 -> 68; else -> 56 })
+        val dm = resources.displayMetrics
+        val lp = WindowManager.LayoutParams(
+            bubbleSize, bubbleSize, type(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (Repo.store.overlayLeft) 0 else dm.widthPixels - bubbleSize
+            y = Repo.store.overlayY.coerceIn(0, (dm.heightPixels - bubbleSize).coerceAtLeast(0))
+        }
+        val root = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent()) }
+            alpha = s.overlayOpacity / 100f
+            elevation = dp(6).toFloat()
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_stat_star)
+            setPadding(bubbleSize / 4, bubbleSize / 4, bubbleSize / 4, bubbleSize / 4)
+        }
+        root.addView(icon, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val badge = TextView(this).apply {
+            textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE5484D.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(badge, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END))
+        root.setOnTouchListener(touchListener(lp))
+        wm.addView(root, lp)
+        bubble = root; bubbleLp = lp; countView = badge
+        onCount(liveList().size)
+    }
+
+    private fun touchListener(lp: WindowManager.LayoutParams) = View.OnTouchListener { _, e ->
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> {
+                dragDownX = e.rawX; dragDownY = e.rawY; startX = lp.x; startY = lp.y
+                moved = false; longPressed = false
+                main.postDelayed(longPress, 700)
+                true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - dragDownX
+                val dy = e.rawY - dragDownY
+                if (!moved && (abs(dx) > dp(6) || abs(dy) > dp(6))) { moved = true; main.removeCallbacks(longPress); closePanel() }
+                if (moved) {
+                    lp.x = (startX + dx).toInt()
+                    lp.y = (startY + dy).toInt()
+                    bubble?.let { runCatching { wm.updateViewLayout(it, lp) } }
+                }
+                true
+            }
+            MotionEvent.ACTION_UP -> {
+                main.removeCallbacks(longPress)
+                if (!longPressed) { if (moved) snap(lp) else togglePanel() }
+                true
+            }
+            MotionEvent.ACTION_CANCEL -> { main.removeCallbacks(longPress); true }
+            else -> false
+        }
+    }
+
+    private var dragDownX = 0f
+    private var dragDownY = 0f
+    private var startX = 0
+    private var startY = 0
+    private var moved = false
+    private var longPressed = false
+    private val longPress = Runnable { longPressed = true; hideFor(60) }
+
+    private fun snap(lp: WindowManager.LayoutParams) {
+        val dm = resources.displayMetrics
+        val toLeft = lp.x + bubbleSize / 2 < dm.widthPixels / 2
+        val targetX = if (toLeft) 0 else dm.widthPixels - bubbleSize
+        val y = lp.y.coerceIn(0, (dm.heightPixels - bubbleSize).coerceAtLeast(0))
+        ValueAnimator.ofInt(lp.x, targetX).apply {
+            duration = 180
+            addUpdateListener {
+                lp.x = it.animatedValue as Int
+                lp.y = y
+                bubble?.let { b -> runCatching { wm.updateViewLayout(b, lp) } }
+            }
+        }.start()
+        Repo.store.overlayLeft = toLeft
+        Repo.store.overlayY = y
+    }
+
+    private fun hideFor(minutes: Int) {
+        hiddenUntil = System.currentTimeMillis() + minutes * 60_000L
+        closePanel()
+        bubble?.visibility = View.GONE
+        Toast.makeText(this, "Bubble hidden for $minutes min", Toast.LENGTH_SHORT).show()
+        Repo.d("overlay", "hidden for $minutes min")
+    }
+
+    private fun onCount(n: Int) {
+        countView?.apply { text = n.toString(); visibility = if (n > 0) View.VISIBLE else View.GONE }
+        if (n > lastCount) { // pulse when someone new joins an event
+            bubble?.animate()?.scaleX(1.3f)?.scaleY(1.3f)?.setDuration(150)?.withEndAction {
+                bubble?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(150)?.start()
+            }?.start()
+        }
+        lastCount = n
+    }
+
+    // ---------- panel ----------
+
+    private fun togglePanel() {
+        if (panel != null) closePanel()
+        else if (System.currentTimeMillis() - closedAt > 300) openPanel() // ignore the tap that just dismissed it
+    }
+
+    private fun openPanel() {
+        val blp = bubbleLp ?: return
+        val dm = resources.displayMetrics
+        val width = dp(290)
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(0xFF232527.toInt()); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0xFF3A3D40.toInt())
+            }
+            elevation = dp(10).toFloat()
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
+        }
+        val onLeft = blp.x + bubbleSize / 2 < dm.widthPixels / 2
+        val lp = WindowManager.LayoutParams(
+            width, ViewGroup.LayoutParams.WRAP_CONTENT, type(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (onLeft) blp.x + bubbleSize + dp(8) else blp.x - width - dp(8)
+            y = blp.y.coerceIn(dp(24), (dm.heightPixels - dp(380)).coerceAtLeast(dp(24)))
+        }
+        wm.addView(ll, lp)
+        panel = ll
+        rebuildPanel()
+    }
+
+    private fun closePanel() {
+        panel?.let { runCatching { wm.removeView(it) } }
+        if (panel != null) closedAt = System.currentTimeMillis()
+        panel = null
+    }
+
+    private fun rebuildPanel() {
+        val p = panel ?: return
+        p.removeAllViews()
+        val white = Color.WHITE
+        val grey = 0xFFBDBEBE.toInt()
+
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        head.addView(tv("Event Tracker", 15f, white, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(tv("✕", 16f, grey).apply { setOnClickListener { closePanel() }; setPadding(dp(8), 0, 0, 0) })
+        p.addView(head)
+
+        val live = liveList()
+        if (live.isEmpty()) {
+            p.addView(tv(if (Repo.me.value == null) "Log in to see who's in an event" else "No stars or admins in events", 13f, grey).apply { setPadding(0, dp(10), 0, dp(4)) })
+        } else {
+            live.take(6).forEach { (person, ev) ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(tv(person.displayName, 14f, white, true))
+                col.addView(tv(ev.name, 12f, 0xFF00B06F.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(pill("Join", 0xFF00B06F.toInt()) { joinGame(this, ev.placeId, ev.jobId); closePanel() })
+                p.addView(row)
+            }
+        }
+
+        Repo.games.value.maxByOrNull { it.created }?.let { g ->
+            p.addView(View(this).apply { setBackgroundColor(0xFF3A3D40.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(10) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(tv("Newest game", 11f, grey))
+            col.addView(tv(g.name, 13f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(pill("Play", accent()) { joinGame(this, g.placeId); closePanel() })
+            p.addView(row)
+        }
+
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
+        foot.addView(pill("Open app", 0xFF3A3D40.toInt()) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); closePanel()
+        })
+        foot.addView(pill("Hide 1h", 0xFF3A3D40.toInt()) { hideFor(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+        foot.addView(pill("Turn off", 0xFF5A2A2E.toInt()) { Repo.updateSettings(Repo.settings.value.copy(overlayEnabled = false)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+        p.addView(foot)
+    }
+
+    // ---------- observation / visibility ----------
+
+    private suspend fun observe() = coroutineScope {
+        launch {
+            combine(Repo.presence, Repo.people, Repo.games) { _, _, _ -> liveList().size }.collect { n ->
+                onCount(n)
+                if (panel != null) rebuildPanel()
+            }
+        }
+        launch {
+            Repo.settings.collect { s ->
+                if (!s.overlayEnabled) { stopSelf(); return@collect }
+                bubble?.alpha = s.overlayOpacity / 100f
+                if (s.overlaySize != builtSize) { removeViews(); buildBubble() }
+            }
+        }
+        launch { while (isActive) { tickVisibility(); delay(2000) } }
+    }
+
+    private suspend fun tickVisibility() {
+        val s = Repo.settings.value
+        val usage = hasUsageAccess(this)
+        if (s.overlayOnlyRoblox && usage) withContext(Dispatchers.Default) { scanForeground() }
+        val visible = System.currentTimeMillis() >= hiddenUntil && (!s.overlayOnlyRoblox || !usage || inRoblox)
+        bubble?.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) closePanel()
+    }
+
+    /** Tracks the foreground app from usage events (ignores the system shade so pulling it down doesn't hide the bubble). */
+    @Suppress("DEPRECATION")
+    private fun scanForeground() {
+        val um = getSystemService(UsageStatsManager::class.java) ?: return
+        val now = System.currentTimeMillis()
+        val from = if (lastScan == 0L) now - 3_600_000L else lastScan - 1000
+        val events = um.queryEvents(from, now)
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && e.packageName != "com.android.systemui") {
+                inRoblox = e.packageName.startsWith("com.roblox.client")
+            }
+        }
+        lastScan = now
+    }
+
+    private fun removeViews() {
+        closePanel()
+        bubble?.let { runCatching { wm.removeView(it) } }
+        bubble = null
+    }
+
+    override fun onDestroy() {
+        job?.cancel()
+        main.removeCallbacks(longPress)
+        removeViews()
+        Repo.overlayRunning.value = false
+        Repo.d("overlay", "bubble removed")
+        super.onDestroy()
+    }
+}

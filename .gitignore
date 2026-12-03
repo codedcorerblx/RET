@@ -6,5 +6,4 @@ local.properties
 rust/target/
 app/src/main/jniLibs/
 *.jks
-!signing/ci-release.jks
 *.keystore

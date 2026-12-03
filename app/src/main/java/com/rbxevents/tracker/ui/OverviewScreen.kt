@@ -20,9 +20,10 @@ import androidx.compose.ui.unit.sp
 import com.rbxevents.tracker.Repo
 import com.rbxevents.tracker.fmtDuration
 import com.rbxevents.tracker.joinGame
+import com.rbxevents.tracker.openUrl
 
 @Composable
-fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit) {
+fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit, onTimeline: () -> Unit) {
     val me by Repo.me.collectAsState()
     val alerts by Repo.alerts.collectAsState()
     val games by Repo.games.collectAsState()
@@ -32,6 +33,7 @@ fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit) {
     val play by Repo.playByGame.collectAsState()
     val err by Repo.error.collectAsState()
     val comp by Repo.completion.collectAsState()
+    val upd by Repo.update.collectAsState()
     val ctx = LocalContext.current
 
     val live = people.filter { pres[it.id]?.event != null }
@@ -42,6 +44,15 @@ fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit) {
         contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Text("Overview", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold) }
+
+        upd?.let { u ->
+            item {
+                RCard(Modifier.clickable { openUrl(ctx, u.apkUrl ?: u.pageUrl) }) {
+                    Text("Update available", fontWeight = FontWeight.Bold, color = Rbx.Green)
+                    Text("${u.name} - tap to download, then open the file to install over this version.", color = Rbx.Sub, fontSize = 13.sp)
+                }
+            }
+        }
 
         item {
             RCard {
@@ -94,6 +105,7 @@ fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit) {
                     Icon(Icons.Filled.Notifications, null, tint = Rbx.Blue)
                     Spacer(Modifier.width(8.dp))
                     Text("Notifications", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onTimeline) { Text("See all") }
                     if (alerts.isNotEmpty()) TextButton(onClick = { Repo.clearAlerts() }) { Text("Clear") }
                 }
                 if (alerts.isEmpty()) {

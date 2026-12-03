@@ -17,8 +17,14 @@ Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --rel
 ## Features
 Overview (alerts, badge progress, play time, live stars) - Games (age, NEW / ENDED? tags, completion, offline cache, screenshots, per-game alerts) - Badge hub (missing badges by rarity, wishlist) - Stars & Admins (drag to reorder, pin, mute, activity-by-hour history, server size) - Settings (digest, quiet hours, smart polling, themes, backup) - Debug tab (service status, loop timings, rate-limit state, request log, test notifications) - home-screen widget and Quick Settings tile.
 
+## Floating bubble
+Settings -> Floating bubble. Needs the "Display over other apps" permission (and optionally "Usage access" for the *only while Roblox is open* mode). Tap to expand the live-stars panel with Join buttons, drag to move (snaps to an edge), long-press to hide for an hour.
+
+## Updates
+Every push to `main` publishes a GitHub Release (`build-N`, body `versionCode: N`). The app compares that number with its own build and shows a banner + Download button. The repo name is baked in at build time from `GITHUB_REPOSITORY`, so this only works for CI-built APKs of a public repo.
+
 ## Signing (updates without uninstalling)
-CI signs every build with the same key (`signing/ci-release.jks`, committed so it works out of the box) and uses the run number as `versionCode`, so each APK installs as an update. Because that key is public in the repo, if the repo is public replace it with your own: generate a keystore, base64 it into the `KEYSTORE_BASE64` secret and set `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+No key is stored in the repo. Create your own and add four repository secrets (Settings -> Secrets and variables -> Actions): `KEYSTORE_BASE64` (base64 of your .jks), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. The workflow uses them automatically; every build is then signed with the same key and installs as an update. Without the secrets (forks) the debug key is used. Back up your keystore and passwords - losing them means users must uninstall to update.
 
 ## Backup
 Settings -> Backup exports people, pins, mutes, settings, known games and play time to a `.rbxbak` file (PBKDF2 -> AES-256-GCM, passphrase required). The login cookie is never exported.

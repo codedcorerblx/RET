@@ -34,3 +34,15 @@ fun fmtDuration(sec: Long): String {
 fun openUrl(ctx: Context, url: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
+
+fun canOverlay(ctx: Context): Boolean = android.provider.Settings.canDrawOverlays(ctx)
+
+/** "Usage access" – lets the bubble know when Roblox is in the foreground. */
+@Suppress("DEPRECATION")
+fun hasUsageAccess(ctx: Context): Boolean {
+    val ops = ctx.getSystemService(android.app.AppOpsManager::class.java)
+    val mode = if (android.os.Build.VERSION.SDK_INT >= 29)
+        ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), ctx.packageName)
+    else ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), ctx.packageName)
+    return mode == android.app.AppOpsManager.MODE_ALLOWED
+}

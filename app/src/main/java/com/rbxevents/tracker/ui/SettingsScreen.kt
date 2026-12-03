@@ -22,7 +22,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rbxevents.tracker.BuildConfig
 import com.rbxevents.tracker.MIN_INTERVAL
+import com.rbxevents.tracker.canOverlay
+import com.rbxevents.tracker.hasUsageAccess
+import com.rbxevents.tracker.openUrl
 import com.rbxevents.tracker.Repo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,6 +47,21 @@ fun SettingsScreen(onLogin: () -> Unit) {
     var qs by remember { mutableStateOf(s.quietStart.toString()) }
     var qe by remember { mutableStateOf(s.quietEnd.toString()) }
     var dg by remember { mutableStateOf(s.digestMinutes.toString()) }
+    var opacity by remember { mutableFloatStateOf(s.overlayOpacity.toFloat()) }
+    var ovMsg by remember { mutableStateOf<String?>(null) }
+    val canOv = remember { mutableStateOf(canOverlay(ctx)) }
+    val usageOk = remember { mutableStateOf(hasUsageAccess(ctx)) }
+    val upd by Repo.update.collectAsState()
+    val updMsg by Repo.updateMsg.collectAsState()
+    // Permissions are granted in system settings, so re-check whenever we come back.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) { canOv.value = canOverlay(ctx); usageOk.value = hasUsageAccess(ctx) }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
 
     // ---- backup state ----
     var dialog by remember { mutableStateOf<String?>(null) } // "export" | "import"
@@ -220,6 +243,56 @@ fun SettingsScreen(onLogin: () -> Unit) {
                     }
                     Text("Events are still logged in Overview – they just don't buzz.", color = Rbx.Offline, fontSize = 11.sp)
                 }
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Floating bubble")
+                SwitchRow("Show a bubble over other apps", s.overlayEnabled && canOv.value) { on ->
+                    if (!on) Repo.updateSettings(Repo.settings.value.copy(overlayEnabled = false))
+                    else if (!canOverlay(ctx)) {
+                        ovMsg = "Allow \"Display over other apps\" for this app, come back, then switch this on."
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                    } else { ovMsg = null; Repo.updateSettings(Repo.settings.value.copy(overlayEnabled = true)) }
+                }
+                ovMsg?.let { Text(it, color = Rbx.Red, fontSize = 12.sp) }
+                if (s.overlayEnabled && canOv.value) {
+                    Text("Size", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Small", "Medium", "Large").forEachIndexed { i, l ->
+                            FilterChip(s.overlaySize == i, { Repo.updateSettings(Repo.settings.value.copy(overlaySize = i)) }, { Text(l) }, colors = chipColors())
+                        }
+                    }
+                    Text("Opacity ${opacity.toInt()}%", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Slider(
+                        value = opacity, onValueChange = { opacity = it }, valueRange = 30f..100f,
+                        onValueChangeFinished = { Repo.updateSettings(Repo.settings.value.copy(overlayOpacity = opacity.toInt())) }
+                    )
+                    SwitchRow("Only show while Roblox is open", s.overlayOnlyRoblox) {
+                        Repo.updateSettings(Repo.settings.value.copy(overlayOnlyRoblox = it))
+                    }
+                    if (s.overlayOnlyRoblox && !usageOk.value) {
+                        Text("Needs \"Usage access\" so the bubble can tell when Roblox is in front. Until it's granted the bubble stays visible everywhere.", color = Rbx.Red, fontSize = 12.sp)
+                        OutlinedButton(
+                            onClick = { ctx.startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) { Text("Grant usage access") }
+                    }
+                }
+                Text("Tap the bubble to expand it, drag to move it (it snaps to an edge), long-press to hide it for an hour.", color = Rbx.Offline, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("About & updates")
+                Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", color = Rbx.Sub, fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { scope.launch { Repo.checkUpdate(manual = true) } }) { Text("Check for updates") }
+                    upd?.let { u -> Button(onClick = { openUrl(ctx, u.apkUrl ?: u.pageUrl) }) { Text("Download") } }
+                }
+                updMsg?.let { Text(it, fontSize = 12.sp, color = if (it.contains("failed")) Rbx.Red else Rbx.Sub, modifier = Modifier.padding(top = 6.dp)) }
             }
         }
 

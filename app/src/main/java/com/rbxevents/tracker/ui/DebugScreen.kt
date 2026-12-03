@@ -29,6 +29,7 @@ fun DebugScreen() {
     val last by Repo.lastRun.collectAsState()
     val eff by Repo.effective.collectAsState()
     val running by Repo.serviceRunning.collectAsState()
+    val overlayOn by Repo.overlayRunning.collectAsState()
     val s by Repo.settings.collectAsState()
     val me by Repo.me.collectAsState()
     val games by Repo.games.collectAsState()
@@ -60,6 +61,7 @@ fun DebugScreen() {
                 val rl = Repo.rateLimitSeconds().also { tick }
                 val lines = listOf(
                     "Monitor service" to (if (running) "running" else "stopped"),
+                    "Floating bubble" to (if (overlayOn) "showing" else "off"),
                     "Logged in" to (me?.let { "yes (@${it.name})" } ?: "no"),
                     "Rate limit" to (if (rl > 0) "PAUSED ${rl}s" else "ok"),
                     "Games cached" to games.size.toString(),
