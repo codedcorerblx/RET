@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -65,7 +66,9 @@ class OverlayService : Service() {
     private var builtSize = -1
 
     // radial menu + panel mode
-    private class Sat(val view: FrameLayout, val lp: WindowManager.LayoutParams, val sx: Int, val sy: Int, val tx: Int, val ty: Int, val id: String)
+    // One transparent window holds all four buttons; they animate as plain views (no per-frame WindowManager calls).
+    private class Sat(val view: FrameLayout, val tx: Int, val ty: Int, val fromX: Float, val fromY: Float, val size: Int, val id: String)
+    private var menuWin: FrameLayout? = null
     private var menuOpen = false
     private val sats = mutableListOf<Sat>()
     private var satBadge: TextView? = null
@@ -352,16 +355,31 @@ class OverlayService : Service() {
         // Fan away from the edge we're docked to; tilt the arc when we're near the top/bottom.
         val tilt = when { cy < radius + satSize -> 40.0; cy > dm.heightPixels - radius - satSize -> -40.0; else -> 0.0 }
         val slots = parseSlots(Repo.settings.value.overlaySlots).map { id -> OVERLAY_ACTIONS.firstOrNull { it.id == id } ?: OVERLAY_ACTIONS[0] }
-        listOf(-67.5, -22.5, 22.5, 67.5).forEachIndexed { i, deg ->
+        closePanel()
+
+        // final screen position of every button
+        val targets = listOf(-67.5, -22.5, 22.5, 67.5).map { deg ->
             val a = Math.toRadians(deg + tilt)
             val tx = (cx + (radius * cos(a)).toInt() * (if (onLeft) 1 else -1) - satSize / 2).coerceIn(0, dm.widthPixels - satSize)
             val ty = (cy + (radius * sin(a)).toInt() - satSize / 2).coerceIn(0, dm.heightPixels - satSize)
-            val sx = cx - satSize / 2
-            val sy = cy - satSize / 2
+            tx to ty
+        }
+        // the window only needs to cover the bubble + buttons
+        val pad = dp(6)
+        val minX = (minOf(blp.x, targets.minOf { it.first }) - pad).coerceAtLeast(0)
+        val minY = (minOf(blp.y, targets.minOf { it.second }) - pad).coerceAtLeast(0)
+        val maxX = (maxOf(blp.x + bubbleSize, targets.maxOf { it.first + satSize }) + pad).coerceAtMost(dm.widthPixels)
+        val maxY = (maxOf(blp.y + bubbleSize, targets.maxOf { it.second + satSize }) + pad).coerceAtMost(dm.heightPixels)
+
+        val box = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        // A touch outside the box, or on empty space inside it (which includes the bubble itself), folds the menu away.
+        box.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE || e.action == MotionEvent.ACTION_DOWN) { closeMenu(); true } else false
+        }
+        targets.forEachIndexed { i, (tx, ty) ->
             val v = FrameLayout(this).apply {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2F3133.toInt()); setStroke(dp(2), accent()) }
                 elevation = dp(6).toFloat()
-                alpha = 0f
                 contentDescription = slots[i].label
                 setOnClickListener { onSat(i) }
             }
@@ -376,33 +394,29 @@ class OverlayService : Service() {
                 v.addView(b, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP or Gravity.END))
                 satBadge = b
             }
-            var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            if (i == 0) { // one satellite listens for taps outside to fold the menu back up
-                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                v.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE && !hitsOurs(e.rawX, e.rawY)) { closeMenu(); true } else false }
-            }
-            val lp = WindowManager.LayoutParams(satSize, satSize, type(), flags, PixelFormat.TRANSLUCENT).apply {
-                gravity = Gravity.TOP or Gravity.START; x = sx; y = sy
-            }
-            wm.addView(v, lp)
-            sats.add(Sat(v, lp, sx, sy, tx, ty, slots[i].id))
+            // start hidden on top of the bubble; the animation slides each button out to its slot
+            val fromX = (cx - satSize / 2 - tx).toFloat()
+            val fromY = (cy - satSize / 2 - ty).toFloat()
+            v.translationX = fromX; v.translationY = fromY
+            v.alpha = 0f; v.scaleX = 0.4f; v.scaleY = 0.4f
+            box.addView(v, FrameLayout.LayoutParams(satSize, satSize).apply { leftMargin = tx - minX; topMargin = ty - minY })
+            sats.add(Sat(v, tx, ty, fromX, fromY, satSize, slots[i].id))
         }
+        val lp = WindowManager.LayoutParams(
+            maxX - minX, maxY - minY, type(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = minX; y = minY }
+        wm.addView(box, lp)
+        menuWin = box
         menuOpen = true
         styleMute()
         bubble?.animate()?.rotation(36f)?.setDuration(180)?.start()
-        ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240
-            interpolator = OvershootInterpolator(1.3f)
-            addUpdateListener { anim ->
-                val t = anim.animatedValue as Float
-                sats.forEach { s ->
-                    s.lp.x = (s.sx + (s.tx - s.sx) * t).toInt()
-                    s.lp.y = (s.sy + (s.ty - s.sy) * t).toInt()
-                    s.view.alpha = t.coerceIn(0f, 1f)
-                    runCatching { wm.updateViewLayout(s.view, s.lp) }
-                }
-            }
-        }.start()
+        sats.forEachIndexed { i, sat ->
+            sat.view.animate().translationX(0f).translationY(0f).alpha(1f).scaleX(1f).scaleY(1f)
+                .setStartDelay(i * 30L).setDuration(220).setInterpolator(OvershootInterpolator(1.2f)).start()
+        }
         main.removeCallbacks(autoClose)
         main.postDelayed(autoClose, 6000)
     }
@@ -412,32 +426,21 @@ class OverlayService : Service() {
         menuOpen = false
         closedAt = System.currentTimeMillis()
         main.removeCallbacks(autoClose)
+        val win = menuWin
         val list = sats.toList()
         sats.clear()
         satBadge = null
+        menuWin = null
+        pieActive = false
         bubble?.animate()?.rotation(0f)?.setDuration(150)?.start()
-        if (!animate) { list.forEach { runCatching { wm.removeView(it.view) } }; return }
-        ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = 140
-            addUpdateListener { anim ->
-                val t = anim.animatedValue as Float
-                list.forEach { s ->
-                    s.lp.x = (s.sx + (s.tx - s.sx) * t).toInt()
-                    s.lp.y = (s.sy + (s.ty - s.sy) * t).toInt()
-                    s.view.alpha = t.coerceIn(0f, 1f)
-                    runCatching { wm.updateViewLayout(s.view, s.lp) }
-                }
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) { list.forEach { runCatching { wm.removeView(it.view) } } }
-            })
-        }.start()
-    }
-
-    private fun hitsOurs(x: Float, y: Float): Boolean {
-        val b = bubbleLp
-        if (b != null && x >= b.x && x <= b.x + bubbleSize && y >= b.y && y <= b.y + bubbleSize) return true
-        return sats.any { x >= it.lp.x && x <= it.lp.x + it.lp.width && y >= it.lp.y && y <= it.lp.y + it.lp.height }
+        if (win == null) return
+        if (!animate) { runCatching { wm.removeView(win) }; return }
+        list.forEach { s ->
+            s.view.animate().cancel()
+            s.view.animate().translationX(s.fromX).translationY(s.fromY).alpha(0f).scaleX(0.4f).scaleY(0.4f)
+                .setStartDelay(0).setDuration(130).setInterpolator(AccelerateInterpolator()).start()
+        }
+        main.postDelayed({ runCatching { wm.removeView(win) } }, 170)
     }
 
     private fun styleMute() {
@@ -453,7 +456,7 @@ class OverlayService : Service() {
 
     private fun updateHover(x: Float, y: Float) {
         val m = dp(10)
-        val idx = sats.indexOfFirst { x >= it.lp.x - m && x <= it.lp.x + it.lp.width + m && y >= it.lp.y - m && y <= it.lp.y + it.lp.height + m }
+        val idx = sats.indexOfFirst { x >= it.tx - m && x <= it.tx + it.size + m && y >= it.ty - m && y <= it.ty + it.size + m }
         if (idx == hover) return
         sats.forEachIndexed { i, s ->
             val on = i == idx
