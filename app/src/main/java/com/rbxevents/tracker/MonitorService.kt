@@ -78,10 +78,13 @@ class MonitorService : Service() {
         launch {
             while (isActive) {
                 val s = Repo.settings.value
-                if (s.autoJoin && s.hotWatchSeconds >= 10) {
+                if (s.autoJoin && s.hotWatchSeconds >= MIN_INTERVAL) {
                     runCatching { Repo.refreshHot() }
                     delay(s.hotWatchSeconds * 1000L)
-                } else delay(15_000)
+                } else {
+                    Repo.hotStatus.value = if (!s.autoJoin) "off (auto-join switch is off)" else "off (pick an interval in Settings > Autopilot)"
+                    delay(15_000)
+                }
             }
         }
         // digest flush

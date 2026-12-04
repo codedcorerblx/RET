@@ -19,7 +19,7 @@ Overview (alerts, badge progress, play time, live stars) - Games (age, NEW / END
 
 ## Autopilot (v1.2)
 - **Auto-join:** flag people with *Auto-join* in their menu. When they enter an event a cancellable countdown appears and Roblox opens on their server. Guard rails: master switch, cooldown, skips if you're already in an event, honours quiet hours / mute-all / muted people, and a bubble ⚡ kill-switch button. Needs the "Display over other apps" permission (also what lets the app start Roblox from the background).
-- **Hot watch:** optional 10 s+ presence loop for only the first 3 auto-join people.
+- **Hot watch:** optional presence loop (5 s+; yellow warning below 30 s because of Roblox rate limits) for only the first 3 auto-join people.
 - **Next up:** Overview card (and bubble 🧭 button) ranking event games by badges left, crowd size, stars present and freshness.
 
 ## Floating bubble

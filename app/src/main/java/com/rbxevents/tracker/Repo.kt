@@ -47,6 +47,8 @@ object Repo {
     val update = MutableStateFlow<UpdateInfo?>(null)
     val updateMsg = MutableStateFlow<String?>(null)
     val overlayRunning = MutableStateFlow(false)
+    val hotStatus = MutableStateFlow("not started")
+    private var lastHotSummary = ""
     /** Epoch ms until which every notification is silenced (set from the bubble menu). */
     val muteAllUntil = MutableStateFlow(0L)
 
@@ -443,6 +445,7 @@ object Repo {
                     val gameWatch = watch.value[ev.gameId]?.second == true
                     if (s.notifyStars || gameWatch) deliver("${p.displayName} -> ${ev.name}") { Notifier.starJoined(app, p, ev) }
                     if (p.autoJoin) maybeAutoJoin("${p.displayName} joined ${ev.name}", ev.placeId, ev.jobId)
+                    else d("autojoin", "${p.displayName} joined ${ev.name} but is not flagged for auto-join")
                 }
             } else changed = true
 
@@ -471,16 +474,24 @@ object Repo {
 
     /** Fast loop for the (max 3) auto-join people so we beat the server filling up. */
     suspend fun refreshHot() {
-        if (!settings.value.autoJoin || cookie() == null) return
-        val ids = people.value.filter { it.autoJoin && !it.muted }.take(3).map { it.id }.toSet()
-        if (ids.isEmpty()) return
-        presenceLock.withLock { doPresence(force = true, subset = ids) }
+        val s = settings.value
+        if (!s.autoJoin) { hotStatus.value = "off (auto-join switch is off)"; return }
+        if (cookie() == null) { hotStatus.value = "needs login"; return }
+        val flagged = people.value.filter { it.autoJoin && !it.muted }.take(3)
+        if (flagged.isEmpty()) { hotStatus.value = "no flagged people - use Auto-join in a person's menu"; return }
+        presenceLock.withLock { doPresence(force = true, subset = flagged.map { it.id }.toSet()) }
+        val summary = flagged.joinToString(", ") { p ->
+            val pr = presence.value[p.id]
+            "${p.displayName}: " + (pr?.event?.let { "in ${it.name}" } ?: if (pr?.online == true) "online" else "offline")
+        }
+        hotStatus.value = "every ${s.hotWatchSeconds}s - $summary"
+        if (summary != lastHotSummary) { lastHotSummary = summary; d("hot", summary) } // only log changes
     }
 
     /** Guard-railed auto launch. Returns true if the countdown was started. */
     private fun maybeAutoJoin(label: String, placeId: Long, jobId: String?): Boolean {
         val s = settings.value
-        if (!s.autoJoin) return false
+        if (!s.autoJoin) { d("autojoin", "skipped (master switch is OFF in Settings > Autopilot): $label"); return false }
         val now = System.currentTimeMillis()
         fun skip(why: String): Boolean { d("autojoin", "skipped ($why): $label"); return false }
         if (now - lastAutoJoinAt < s.autoJoinCooldownMin * 60_000L) return skip("cooldown")
@@ -495,7 +506,24 @@ object Repo {
         return true
     }
 
-    fun toggleAutoJoin(id: Long) = setPeople(people.value.map { if (it.id == id) it.copy(autoJoin = !it.autoJoin) else it })
+    fun toggleAutoJoin(id: Long) {
+        val turningOn = people.value.firstOrNull { it.id == id }?.autoJoin == false
+        setPeople(people.value.map { if (it.id == id) it.copy(autoJoin = !it.autoJoin) else it })
+        // Flagging someone is clear intent, so don't leave the master switch off behind their back.
+        if (turningOn && !settings.value.autoJoin) {
+            updateSettings(settings.value.copy(autoJoin = true))
+            d("autojoin", "master switch turned ON because you flagged someone")
+        }
+    }
+
+    /** Debug: runs the countdown + Roblox launch for the newest game, bypassing the event/guard checks. */
+    fun testAutoJoin() {
+        val g = games.value.maxByOrNull { it.created }
+        if (g == null) { d("autojoin", "test: no games loaded"); return }
+        if (!canOverlay(app)) { d("autojoin", "test blocked: needs 'Display over other apps'"); return }
+        d("autojoin", "test countdown started")
+        AutoJoin.request(app, "[TEST] ${g.name}", g.placeId, null, settings.value.autoJoinDelay)
+    }
 
     /** Best places to play right now (see [Planner]). */
     fun picks(): List<Pick> = Planner.rank(games.value, completion.value, presence.value, people.value, newGameIds.value, zeroSince.value)

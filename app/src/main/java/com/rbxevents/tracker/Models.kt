@@ -53,5 +53,7 @@ data class AppSettings(
     val overlayRadial: Boolean = true,   // tap opens the 4-button radial menu (off = straight to the panel)
 )
 
-const val MIN_INTERVAL = 30
+/** Hard floor for any polling interval. Below RECOMMENDED_INTERVAL the UI shows a yellow warning. */
+const val MIN_INTERVAL = 5
+const val RECOMMENDED_INTERVAL = 30
 const val ENDED_AFTER_MS = 6L * 3600 * 1000

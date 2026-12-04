@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -30,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rbxevents.tracker.BuildConfig
 import com.rbxevents.tracker.DEFAULT_SLOTS
 import com.rbxevents.tracker.MIN_INTERVAL
+import com.rbxevents.tracker.RECOMMENDED_INTERVAL
 import com.rbxevents.tracker.OVERLAY_ACTIONS
 import com.rbxevents.tracker.parseSlots
 import com.rbxevents.tracker.canOverlay
@@ -54,6 +58,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
     var ajd by remember { mutableStateOf(s.autoJoinDelay.toString()) }
     var ajc by remember { mutableStateOf(s.autoJoinCooldownMin.toString()) }
     var hw by remember { mutableStateOf(s.hotWatchSeconds.toString()) }
+    var hwMsg by remember { mutableStateOf<String?>(null) }
     var opacity by remember { mutableFloatStateOf(s.overlayOpacity.toFloat()) }
     var ovMsg by remember { mutableStateOf<String?>(null) }
     val canOv = remember { mutableStateOf(canOverlay(ctx)) }
@@ -162,7 +167,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                 SwitchRow("Notify when a new event game appears", s.notifyNewGames) {
                     Repo.updateSettings(Repo.settings.value.copy(notifyNewGames = it))
                 }
-                IntervalField("Check every (seconds)", gi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds") {
+                IntervalField("Check every (seconds)", gi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds", warnBelow = RECOMMENDED_INTERVAL) {
                     gi = it
                     it.toIntOrNull()?.takeIf { v -> v >= MIN_INTERVAL }?.let { v ->
                         Repo.updateSettings(Repo.settings.value.copy(gamesInterval = v))
@@ -177,7 +182,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                 SwitchRow("Notify when a star/admin joins an event game", s.notifyStars) {
                     Repo.updateSettings(Repo.settings.value.copy(notifyStars = it))
                 }
-                IntervalField("Check every (seconds)", pi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds") {
+                IntervalField("Check every (seconds)", pi, MIN_INTERVAL, "Minimum is $MIN_INTERVAL seconds", warnBelow = RECOMMENDED_INTERVAL) {
                     pi = it
                     it.toIntOrNull()?.takeIf { v -> v >= MIN_INTERVAL }?.let { v ->
                         Repo.updateSettings(Repo.settings.value.copy(presenceInterval = v))
@@ -268,9 +273,32 @@ fun SettingsScreen(onLogin: () -> Unit) {
                     IntervalField("Cooldown between auto-joins (minutes)", ajc, 1, "1 to 120", max = 120) {
                         ajc = it; it.toIntOrNull()?.takeIf { v -> v in 1..120 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(autoJoinCooldownMin = v)) }
                     }
-                    IntervalField("Hot watch every (seconds, 0 = off)", hw, 0, "0 = off, otherwise 10 or more", max = 600) {
-                        hw = it; it.toIntOrNull()?.takeIf { v -> v == 0 || v in 10..600 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(hotWatchSeconds = v)) }
+                    Text("Hot watch - fast checks for flagged people", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0, 5, 10, 15, 20, 30, 60).forEach { v ->
+                            FilterChip(
+                                s.hotWatchSeconds == v, { hw = v.toString(); hwMsg = null; Repo.updateSettings(Repo.settings.value.copy(hotWatchSeconds = v)) },
+                                { Text(if (v == 0) "Off" else "${v}s") }, colors = chipColors()
+                            )
+                        }
                     }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            hw, { hw = it.filter(Char::isDigit); hwMsg = null }, singleLine = true,
+                            label = { Text("Custom (seconds)") }, isError = hwMsg?.startsWith("Enter") == true,
+                            colors = if (hw.toIntOrNull()?.let { it in 1 until RECOMMENDED_INTERVAL } == true) yellowFieldColors() else OutlinedTextFieldDefaults.colors(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            val v = hw.toIntOrNull()
+                            if (v != null && (v == 0 || v in MIN_INTERVAL..600)) {
+                                Repo.updateSettings(Repo.settings.value.copy(hotWatchSeconds = v))
+                                hwMsg = if (v == 0) "Saved: hot watch off" else "Saved: every ${v}s"
+                            } else hwMsg = "Enter 0 (off) or $MIN_INTERVAL-600 seconds"
+                        }) { Text("Save") }
+                    }
+                    hwMsg?.let { Text(it, color = if (it.startsWith("Saved")) Rbx.Green else Rbx.Red, fontSize = 12.sp) }
+                    if ((hw.toIntOrNull() ?: s.hotWatchSeconds) in 1 until RECOMMENDED_INTERVAL) RateLimitWarning()
                     Text("Hot watch polls only your first 3 auto-join people at this faster rate, so you beat the server filling up.", color = Rbx.Offline, fontSize = 11.sp)
                     SwitchRow("Skip if I'm already in an event", s.autoJoinSkipIfBusy) { Repo.updateSettings(Repo.settings.value.copy(autoJoinSkipIfBusy = it)) }
                     SwitchRow("Also auto-play brand-new event games", s.autoJoinNewGames) { Repo.updateSettings(Repo.settings.value.copy(autoJoinNewGames = it)) }
@@ -381,32 +409,35 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     }
 }
 
+private val Yellow = Color(0xFFFFC928)
+
 @Composable
-private fun IntervalField(label: String, value: String, min: Int, hint: String, max: Int = Int.MAX_VALUE, onChange: (String) -> Unit) {
+private fun yellowFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Yellow, unfocusedBorderColor = Yellow, focusedLabelColor = Yellow, unfocusedLabelColor = Yellow, cursorColor = Yellow
+)
+
+@Composable
+private fun RateLimitWarning() = Text(
+    "Below $RECOMMENDED_INTERVAL s may trigger Roblox's rate limit (about 60 requests per minute, and each check can use several). " +
+        "$RECOMMENDED_INTERVAL s is the recommended minimum. If you see \"Roblox is busy\" in the app, raise this.",
+    color = Yellow, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
+)
+
+@Composable
+private fun IntervalField(label: String, value: String, min: Int, hint: String, max: Int = Int.MAX_VALUE, warnBelow: Int = 0, onChange: (String) -> Unit) {
     val v = value.toIntOrNull()
     val bad = v == null || v < min || v > max
+    val warn = v != null && !bad && v < warnBelow
     OutlinedTextField(
         value, onChange, singleLine = true, label = { Text(label) }, isError = bad,
-        supportingText = { Text(if (bad) hint else "Applied immediately") },
+        colors = if (warn) yellowFieldColors() else OutlinedTextFieldDefaults.colors(),
+        supportingText = {
+            Text(
+                when { bad -> hint; warn -> "Yellow = risky: $warnBelow s is the recommended minimum (Roblox allows ~60 requests/min)"; else -> "Applied immediately" },
+                color = if (warn) Yellow else Color.Unspecified
+            )
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
-}
-
-@Composable
-private fun SlotPicker(n: Int, id: String, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val cur = OVERLAY_ACTIONS.firstOrNull { it.id == id } ?: OVERLAY_ACTIONS[0]
-    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Button $n", color = Rbx.Sub, modifier = Modifier.width(84.dp))
-        Text("${cur.glyph}  ${cur.label}", modifier = Modifier.weight(1f))
-        Box {
-            Icon(Icons.Filled.ArrowDropDown, null)
-            DropdownMenu(open, { open = false }) {
-                OVERLAY_ACTIONS.forEach { a ->
-                    DropdownMenuItem(text = { Text("${a.glyph}  ${a.label}") }, onClick = { onPick(a.id); open = false })
-                }
-            }
-        }
-    }
 }

@@ -30,6 +30,7 @@ fun DebugScreen() {
     val eff by Repo.effective.collectAsState()
     val running by Repo.serviceRunning.collectAsState()
     val overlayOn by Repo.overlayRunning.collectAsState()
+    val hot by Repo.hotStatus.collectAsState()
     val s by Repo.settings.collectAsState()
     val me by Repo.me.collectAsState()
     val games by Repo.games.collectAsState()
@@ -62,6 +63,7 @@ fun DebugScreen() {
                 val lines = listOf(
                     "Monitor service" to (if (running) "running" else "stopped"),
                     "Auto-join" to (if (s.autoJoin) "ON (${people.count { it.autoJoin }} people, ${s.autoJoinDelay}s countdown)" else "off"),
+                    "Hot watch" to hot,
                     "Floating bubble" to (if (overlayOn) "showing" else "off"),
                     "Logged in" to (me?.let { "yes (@${it.name})" } ?: "no"),
                     "Rate limit" to (if (rl > 0) "PAUSED ${rl}s" else "ok"),
@@ -83,6 +85,7 @@ fun DebugScreen() {
                 listOf(
                     Triple("New-game check", "newCheck", "games"),
                     Triple("Presence", "presence", "presence"),
+                    Triple("Hot watch", "hot", ""),
                     Triple("Game stats", "games", ""),
                     Triple("Badges", "badges", ""),
                     Triple("Badge hub", "hub", ""),
@@ -109,6 +112,7 @@ fun DebugScreen() {
                     OutlinedButton(onClick = { Repo.testNotification() }) { Text("Test notification") }
                     OutlinedButton(onClick = { Repo.simulateNewGame() }) { Text("Fake new game") }
                     OutlinedButton(onClick = { Repo.flushDigest() }) { Text("Flush digest") }
+                    OutlinedButton(onClick = { Repo.testAutoJoin() }) { Text("Test auto-join") }
                     OutlinedButton(onClick = { Repo.ensureService() }) { Text("Restart service") }
                 }
             }
