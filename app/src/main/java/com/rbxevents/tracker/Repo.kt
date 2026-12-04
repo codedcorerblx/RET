@@ -59,6 +59,7 @@ object Repo {
     private val presenceLock = Mutex()
     private var lastPresenceAt = 0L
     private var lastTick = 0L
+    private var lastAutoJoinAt = 0L
     private val pending = mutableListOf<String>()
     @Volatile private var rlUntil = 0L
     @Volatile private var rlBackoff = 0L
@@ -168,7 +169,7 @@ object Repo {
 
     fun ensureService() {
         val s = settings.value
-        val want = s.notifyNewGames || s.notifyStars || s.notifyBadges || watch.value.isNotEmpty()
+        val want = s.notifyNewGames || s.notifyStars || s.notifyBadges || s.autoJoin || watch.value.isNotEmpty()
         val i = Intent(app, MonitorService::class.java)
         runCatching { if (want) app.startForegroundService(i) else app.stopService(i) }
         d("service", if (want) "start requested" else "stop requested")
@@ -301,6 +302,7 @@ object Repo {
             addAlert("New event game", it.name, "game")
             if (settings.value.notifyNewGames) deliver("New game: ${it.name}") { Notifier.newGame(app, it) }
         }
+        if (settings.value.autoJoinNewGames) new.firstOrNull()?.let { maybeAutoJoin("New game: ${it.name}", it.placeId, null) }
         refreshGames()
         return true
     }
@@ -410,22 +412,24 @@ object Repo {
     /** @return true when anyone's online/event state changed (drives smart polling). */
     suspend fun refreshPresence(force: Boolean = false): Boolean = presenceLock.withLock { doPresence(force) }
 
-    private suspend fun doPresence(force: Boolean): Boolean {
+    /** [subset] = only poll these users (hot watch); otherwise everyone. */
+    private suspend fun doPresence(force: Boolean, subset: Set<Long>? = null): Boolean {
         val c = cookie() ?: return false
         val s = settings.value
         val now = System.currentTimeMillis()
-        if (!force && now - lastPresenceAt < s.presenceInterval * 800L) return false
+        if (subset == null && !force && now - lastPresenceAt < s.presenceInterval * 800L) return false
         val myId = me.value?.id
-        val ids = (people.value.map { it.id } + listOfNotNull(myId)).distinct()
+        val ids = subset?.toList() ?: (people.value.map { it.id } + listOfNotNull(myId)).distinct()
         if (ids.isEmpty()) return false
         try {
             val res = Api.presence(c, ids, store.cachedGames)
-            lastPresenceAt = System.currentTimeMillis()
+            if (subset == null) lastPresenceAt = System.currentTimeMillis()
             val prev = presence.value
             var changed = false
 
             if (prev.isNotEmpty()) {
                 for (p in people.value) {
+                    if (subset != null && p.id !in subset) continue
                     val n = res[p.id]
                     val o = prev[p.id]
                     if (n?.online != o?.online || n?.event?.gameId != o?.event?.gameId) changed = true
@@ -438,6 +442,7 @@ object Repo {
                     addAlert("${p.displayName} joined an event", ev.name, "star")
                     val gameWatch = watch.value[ev.gameId]?.second == true
                     if (s.notifyStars || gameWatch) deliver("${p.displayName} -> ${ev.name}") { Notifier.starJoined(app, p, ev) }
+                    if (p.autoJoin) maybeAutoJoin("${p.displayName} joined ${ev.name}", ev.placeId, ev.jobId)
                 }
             } else changed = true
 
@@ -451,10 +456,10 @@ object Repo {
                 playByGame.value = m
                 store.playByGame = m
             }
-            lastTick = now
-            presence.value = res
+            if (subset == null) lastTick = now
+            presence.value = if (subset == null) res else presence.value + res
             error.value = null
-            ran("presence")
+            ran(if (subset == null) "presence" else "hot")
             updateWidget()
             return changed
         } catch (e: Exception) {
@@ -463,6 +468,37 @@ object Repo {
             return false
         }
     }
+
+    /** Fast loop for the (max 3) auto-join people so we beat the server filling up. */
+    suspend fun refreshHot() {
+        if (!settings.value.autoJoin || cookie() == null) return
+        val ids = people.value.filter { it.autoJoin && !it.muted }.take(3).map { it.id }.toSet()
+        if (ids.isEmpty()) return
+        presenceLock.withLock { doPresence(force = true, subset = ids) }
+    }
+
+    /** Guard-railed auto launch. Returns true if the countdown was started. */
+    private fun maybeAutoJoin(label: String, placeId: Long, jobId: String?): Boolean {
+        val s = settings.value
+        if (!s.autoJoin) return false
+        val now = System.currentTimeMillis()
+        fun skip(why: String): Boolean { d("autojoin", "skipped ($why): $label"); return false }
+        if (now - lastAutoJoinAt < s.autoJoinCooldownMin * 60_000L) return skip("cooldown")
+        if (inQuietHours()) return skip("quiet hours")
+        if (muteAllActive()) return skip("alerts muted")
+        if (s.autoJoinSkipIfBusy && me.value?.id?.let { presence.value[it]?.event } != null) return skip("you're already in an event")
+        if (!canOverlay(app)) return skip("needs 'Display over other apps'")
+        lastAutoJoinAt = now
+        d("autojoin", "countdown started: $label")
+        addAlert("Auto-joining", label)
+        AutoJoin.request(app, label, placeId, jobId, s.autoJoinDelay)
+        return true
+    }
+
+    fun toggleAutoJoin(id: Long) = setPeople(people.value.map { if (it.id == id) it.copy(autoJoin = !it.autoJoin) else it })
+
+    /** Best places to play right now (see [Planner]). */
+    fun picks(): List<Pick> = Planner.rank(games.value, completion.value, presence.value, people.value, newGameIds.value, zeroSince.value)
 
     private fun addHistory(userId: Long, kind: String, text: String) {
         val l = (history.value + HistEntry(userId, System.currentTimeMillis(), kind, text)).takeLast(1000)

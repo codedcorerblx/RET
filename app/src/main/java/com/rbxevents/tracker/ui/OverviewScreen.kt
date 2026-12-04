@@ -23,7 +23,7 @@ import com.rbxevents.tracker.joinGame
 import com.rbxevents.tracker.openUrl
 
 @Composable
-fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit, onTimeline: () -> Unit) {
+fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit, onTimeline: () -> Unit, onOpenGame: (com.rbxevents.tracker.Game) -> Unit) {
     val me by Repo.me.collectAsState()
     val alerts by Repo.alerts.collectAsState()
     val games by Repo.games.collectAsState()
@@ -73,6 +73,8 @@ fun OverviewScreen(onLogin: () -> Unit, onHub: () -> Unit, onTimeline: () -> Uni
                 }
             }
         }
+
+        item { NextUpCard(onOpenGame) }
 
         err?.let { e -> item { Text(e, color = Rbx.Red, fontSize = 12.sp) } }
 

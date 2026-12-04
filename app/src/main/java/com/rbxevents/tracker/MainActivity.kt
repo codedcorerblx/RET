@@ -124,7 +124,7 @@ fun AppRoot() {
             ) { pad ->
                 Box(Modifier.padding(pad)) {
                     when (tab) {
-                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true }, onTimeline = { showTimeline = true })
+                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true }, onTimeline = { showTimeline = true }, onOpenGame = { selected = it })
                         1 -> GamesScreen(onOpen = { Repo.markSeen(it.id); selected = it }, onHub = { showHub = true })
                         2 -> PeopleScreen(onAdd = { showAdd = true }, onLogin = { showLogin = true })
                         3 -> SettingsScreen(onLogin = { showLogin = true })

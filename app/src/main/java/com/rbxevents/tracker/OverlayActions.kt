@@ -12,6 +12,8 @@ val OVERLAY_ACTIONS = listOf(
     OverlayAction("timeline", "🕘", "Recent events"),
     OverlayAction("share_newest", "📤", "Share newest game"),
     OverlayAction("refresh", "🔄", "Refresh now"),
+    OverlayAction("next_up", "🧭", "Join next up"),
+    OverlayAction("autojoin", "⚡", "Toggle auto-join"),
     OverlayAction("open_app", "📱", "Open the app"),
     OverlayAction("hide", "🙈", "Hide bubble 1h"),
 )

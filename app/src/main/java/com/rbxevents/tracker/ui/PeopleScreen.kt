@@ -116,6 +116,7 @@ fun PeopleScreen(onAdd: () -> Unit, onLogin: () -> Unit) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (p.pinned) Icon(Icons.Filled.PushPin, null, tint = Rbx.Blue, modifier = Modifier.size(14.dp))
                                         Text(p.displayName, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        if (p.autoJoin) Icon(Icons.Filled.FlashOn, "Auto-join", tint = Rbx.Green, modifier = Modifier.padding(start = 4.dp).size(14.dp))
                                         if (p.muted) Icon(Icons.Filled.NotificationsOff, "Muted", tint = Rbx.Offline, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                                     }
                                     Text(
@@ -168,6 +169,11 @@ private fun PersonMenu(p: Person) {
                 text = { Text(if (p.muted) "Unmute alerts" else "Mute alerts") },
                 leadingIcon = { Icon(if (p.muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff, null) },
                 onClick = { Repo.toggleMute(p.id); open = false }
+            )
+            DropdownMenuItem(
+                text = { Text(if (p.autoJoin) "Stop auto-join" else "Auto-join when they join an event") },
+                leadingIcon = { Icon(Icons.Filled.FlashOn, null, tint = if (p.autoJoin) Rbx.Green else Rbx.Offline) },
+                onClick = { Repo.toggleAutoJoin(p.id); open = false }
             )
             DropdownMenuItem(
                 text = { Text("Move up") }, leadingIcon = { Icon(Icons.Filled.KeyboardArrowUp, null) },

@@ -18,7 +18,11 @@ class Store(ctx: Context) {
         smartPolling = p.getBoolean("sp", true), themeMode = p.getInt("tm", 0), accent = p.getInt("ac", 0),
         overlayEnabled = p.getBoolean("ov", false), overlaySize = p.getInt("os", 1).coerceIn(0, 2),
         overlayOpacity = p.getInt("oa", 90).coerceIn(30, 100), overlayOnlyRoblox = p.getBoolean("orb", false),
-        overlayRadial = p.getBoolean("orad", true), overlaySlots = p.getString("oslots", DEFAULT_SLOTS) ?: DEFAULT_SLOTS
+        overlayRadial = p.getBoolean("orad", true), overlaySlots = p.getString("oslots", DEFAULT_SLOTS) ?: DEFAULT_SLOTS,
+        autoJoin = p.getBoolean("aj", false), autoJoinDelay = p.getInt("ajd", 3).coerceIn(1, 10),
+        autoJoinCooldownMin = p.getInt("ajc", 5).coerceIn(1, 120), autoJoinNewGames = p.getBoolean("ajn", false),
+        autoJoinSkipIfBusy = p.getBoolean("ajs", true),
+        hotWatchSeconds = p.getInt("hw", 0).let { if (it <= 0) 0 else it.coerceAtLeast(10) }
     )
 
     fun save(s: AppSettings) {
@@ -28,7 +32,9 @@ class Store(ctx: Context) {
             .putBoolean("nbd", s.notifyBadges).putInt("dg", s.digestMinutes).putBoolean("sp", s.smartPolling)
             .putInt("tm", s.themeMode).putInt("ac", s.accent)
             .putBoolean("ov", s.overlayEnabled).putInt("os", s.overlaySize).putInt("oa", s.overlayOpacity)
-            .putBoolean("orb", s.overlayOnlyRoblox).putBoolean("orad", s.overlayRadial).putString("oslots", s.overlaySlots).apply()
+            .putBoolean("orb", s.overlayOnlyRoblox).putBoolean("orad", s.overlayRadial).putString("oslots", s.overlaySlots)
+            .putBoolean("aj", s.autoJoin).putInt("ajd", s.autoJoinDelay).putInt("ajc", s.autoJoinCooldownMin)
+            .putBoolean("ajn", s.autoJoinNewGames).putBoolean("ajs", s.autoJoinSkipIfBusy).putInt("hw", s.hotWatchSeconds).apply()
     }
 
     var seeded: Boolean
@@ -152,13 +158,13 @@ class Store(ctx: Context) {
             val raw = p.getString("people", null) ?: return DEFAULT_PEOPLE
             return runCatching {
                 JSONArray(raw).objs().map {
-                    Person(it.getLong("id"), it.str("n"), it.str("d"), it.str("r"), it.optBoolean("pin"), it.optBoolean("m"))
+                    Person(it.getLong("id"), it.str("n"), it.str("d"), it.str("r"), it.optBoolean("pin"), it.optBoolean("m"), it.optBoolean("aj"))
                 }
             }.getOrDefault(DEFAULT_PEOPLE)
         }
         set(v) {
             val a = JSONArray()
-            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.displayName).put("r", it.role).put("pin", it.pinned).put("m", it.muted)) }
+            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.displayName).put("r", it.role).put("pin", it.pinned).put("m", it.muted).put("aj", it.autoJoin)) }
             p.edit().putString("people", a.toString()).apply()
         }
 

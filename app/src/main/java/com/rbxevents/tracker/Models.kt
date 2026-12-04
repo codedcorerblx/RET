@@ -7,7 +7,7 @@ data class Game(
 data class GameRef(val id: Long, val name: String, val placeId: Long)
 data class Person(
     val id: Long, val name: String, val displayName: String, val role: String,
-    val pinned: Boolean = false, val muted: Boolean = false
+    val pinned: Boolean = false, val muted: Boolean = false, val autoJoin: Boolean = false
 )
 data class EventInfo(val gameId: Long, val name: String, val placeId: Long, val jobId: String?)
 data class PresenceInfo(val userId: Long, val online: Boolean, val event: EventInfo?)
@@ -42,6 +42,13 @@ data class AppSettings(
     val overlaySize: Int = 1,        // 0 small, 1 medium, 2 large
     val overlayOpacity: Int = 90,    // percent
     val overlayOnlyRoblox: Boolean = false,
+    // Autopilot
+    val autoJoin: Boolean = false,           // master switch
+    val autoJoinDelay: Int = 3,              // countdown seconds (cancellable)
+    val autoJoinCooldownMin: Int = 5,
+    val autoJoinNewGames: Boolean = false,   // also auto-play brand-new event games
+    val autoJoinSkipIfBusy: Boolean = true,  // don't yank me out of an event I'm already in
+    val hotWatchSeconds: Int = 0,            // 0 = off; else poll auto-join people this often (>= 10)
     val overlaySlots: String = DEFAULT_SLOTS,
     val overlayRadial: Boolean = true,   // tap opens the 4-button radial menu (off = straight to the panel)
 )

@@ -51,6 +51,9 @@ fun SettingsScreen(onLogin: () -> Unit) {
     var qs by remember { mutableStateOf(s.quietStart.toString()) }
     var qe by remember { mutableStateOf(s.quietEnd.toString()) }
     var dg by remember { mutableStateOf(s.digestMinutes.toString()) }
+    var ajd by remember { mutableStateOf(s.autoJoinDelay.toString()) }
+    var ajc by remember { mutableStateOf(s.autoJoinCooldownMin.toString()) }
+    var hw by remember { mutableStateOf(s.hotWatchSeconds.toString()) }
     var opacity by remember { mutableFloatStateOf(s.overlayOpacity.toFloat()) }
     var ovMsg by remember { mutableStateOf<String?>(null) }
     val canOv = remember { mutableStateOf(canOverlay(ctx)) }
@@ -246,6 +249,32 @@ fun SettingsScreen(onLogin: () -> Unit) {
                         }
                     }
                     Text("Events are still logged in Overview – they just don't buzz.", color = Rbx.Offline, fontSize = 11.sp)
+                }
+            }
+        }
+
+        item {
+            RCard {
+                SectionTitle("Autopilot")
+                SwitchRow("Auto-join people I've flagged", s.autoJoin) { Repo.updateSettings(Repo.settings.value.copy(autoJoin = it)) }
+                Text("Flag people with \"Auto-join\" in their ⋮ menu. When one joins an event, a countdown appears and Roblox opens on their server unless you cancel.", color = Rbx.Sub, fontSize = 12.sp)
+                if (s.autoJoin && !canOv.value) {
+                    Text("Needs \"Display over other apps\" (enable it under Floating bubble below) - without it auto-join does nothing.", color = Rbx.Red, fontSize = 12.sp)
+                }
+                if (s.autoJoin) {
+                    IntervalField("Countdown (seconds, 1-10)", ajd, 1, "1 to 10", max = 10) {
+                        ajd = it; it.toIntOrNull()?.takeIf { v -> v in 1..10 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(autoJoinDelay = v)) }
+                    }
+                    IntervalField("Cooldown between auto-joins (minutes)", ajc, 1, "1 to 120", max = 120) {
+                        ajc = it; it.toIntOrNull()?.takeIf { v -> v in 1..120 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(autoJoinCooldownMin = v)) }
+                    }
+                    IntervalField("Hot watch every (seconds, 0 = off)", hw, 0, "0 = off, otherwise 10 or more", max = 600) {
+                        hw = it; it.toIntOrNull()?.takeIf { v -> v == 0 || v in 10..600 }?.let { v -> Repo.updateSettings(Repo.settings.value.copy(hotWatchSeconds = v)) }
+                    }
+                    Text("Hot watch polls only your first 3 auto-join people at this faster rate, so you beat the server filling up.", color = Rbx.Offline, fontSize = 11.sp)
+                    SwitchRow("Skip if I'm already in an event", s.autoJoinSkipIfBusy) { Repo.updateSettings(Repo.settings.value.copy(autoJoinSkipIfBusy = it)) }
+                    SwitchRow("Also auto-play brand-new event games", s.autoJoinNewGames) { Repo.updateSettings(Repo.settings.value.copy(autoJoinNewGames = it)) }
+                    Text("Safety: never during quiet hours or while alerts are muted, muted people are ignored, and the bubble menu has a ⚡ button you can add as a kill switch.", color = Rbx.Offline, fontSize = 11.sp)
                 }
             }
         }

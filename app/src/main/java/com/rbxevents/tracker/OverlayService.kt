@@ -509,6 +509,16 @@ class OverlayService : Service() {
                 Repo.scope.launch { Repo.refreshGames(); Repo.refreshPresence(force = true) }
                 closeMenu()
             }
+            "next_up" -> {
+                val pick = Repo.picks().firstOrNull()
+                if (pick == null) toast("Nothing to suggest yet")
+                else { toast("Next up: ${pick.game.name}"); joinGame(this, pick.joinPlaceId, pick.joinJobId); closeMenu() }
+            }
+            "autojoin" -> {
+                val on = !Repo.settings.value.autoJoin
+                Repo.updateSettings(Repo.settings.value.copy(autoJoin = on))
+                toast("Auto-join ${if (on) "ON" else "OFF"}")
+            }
             "open_app" -> { closeMenu(); startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             "hide" -> hideFor(60)
         }

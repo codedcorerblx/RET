@@ -74,6 +74,16 @@ class MonitorService : Service() {
                 delay(5 * 60_000L)
             }
         }
+        // hot watch: fast presence polling for the few people flagged for auto-join
+        launch {
+            while (isActive) {
+                val s = Repo.settings.value
+                if (s.autoJoin && s.hotWatchSeconds >= 10) {
+                    runCatching { Repo.refreshHot() }
+                    delay(s.hotWatchSeconds * 1000L)
+                } else delay(15_000)
+            }
+        }
         // digest flush
         launch {
             while (isActive) {

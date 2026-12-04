@@ -17,6 +17,11 @@ Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --rel
 ## Features
 Overview (alerts, badge progress, play time, live stars) - Games (age, NEW / ENDED? tags, completion, offline cache, screenshots, per-game alerts) - Badge hub (missing badges by rarity, wishlist) - Stars & Admins (drag to reorder, pin, mute, activity-by-hour history, server size) - Settings (digest, quiet hours, smart polling, themes, backup) - Debug tab (service status, loop timings, rate-limit state, request log, test notifications) - home-screen widget and Quick Settings tile.
 
+## Autopilot (v1.2)
+- **Auto-join:** flag people with *Auto-join* in their menu. When they enter an event a cancellable countdown appears and Roblox opens on their server. Guard rails: master switch, cooldown, skips if you're already in an event, honours quiet hours / mute-all / muted people, and a bubble ⚡ kill-switch button. Needs the "Display over other apps" permission (also what lets the app start Roblox from the background).
+- **Hot watch:** optional 10 s+ presence loop for only the first 3 auto-join people.
+- **Next up:** Overview card (and bubble 🧭 button) ranking event games by badges left, crowd size, stars present and freshness.
+
 ## Floating bubble
 Settings -> Floating bubble. Needs the "Display over other apps" permission (and optionally "Usage access" for the *only while Roblox is open* mode). Tap to fan out four buttons: join the latest star, live-now panel, badge checklist for the game you are in, mute alerts for 1h. Drag to move (snaps to an edge), long-press to hide for an hour. Pie gesture: long-press, slide onto a button, release. The four buttons are configurable (10 actions available). Settings lets you switch back to tap-opens-panel.
 
