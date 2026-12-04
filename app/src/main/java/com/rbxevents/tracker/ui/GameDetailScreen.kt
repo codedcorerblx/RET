@@ -107,7 +107,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
             val age = ageLabel(game.created)
             val note = buildString {
                 if (age.isNotEmpty()) append("Added ${game.created.take(10)} ($age ago)")
-                if (isEnded(zero, game.id)) append("  ·  probably ended (0 players for 6h+)")
+                if (isEnded(game)) append("  ·  probably ended (under 1,000 players)")
             }
             if (note.isNotEmpty()) Text(note, color = Rbx.Offline, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }

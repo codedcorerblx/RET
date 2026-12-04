@@ -424,7 +424,7 @@ object Repo {
         val ids = subset?.toList() ?: (people.value.map { it.id } + listOfNotNull(myId)).distinct()
         if (ids.isEmpty()) return false
         try {
-            val res = Api.presence(c, ids, store.cachedGames)
+            val res = Api.presence(c, ids, store.cachedGames, quiet = subset != null)
             if (subset == null) lastPresenceAt = System.currentTimeMillis()
             val prev = presence.value
             var changed = false
@@ -647,7 +647,9 @@ object Repo {
     }
 }
 
-fun isEnded(zero: Map<Long, Long>, id: Long): Boolean {
-    val z = zero[id] ?: return false
-    return System.currentTimeMillis() - z > ENDED_AFTER_MS
+/** A game with fewer than [ENDED_BELOW_PLAYERS] players counts as ended - except for its first couple of hours, while it's still ramping up. */
+fun isEnded(g: Game): Boolean {
+    if (g.playing >= ENDED_BELOW_PLAYERS) return false
+    val ageMs = runCatching { System.currentTimeMillis() - java.time.Instant.parse(g.created).toEpochMilli() }.getOrNull()
+    return ageMs == null || ageMs > NEW_GAME_GRACE_MS
 }

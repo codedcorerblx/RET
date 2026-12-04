@@ -61,7 +61,7 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
 
     val list = remember(games, q, sort, onlyFav, activeOnly, favs, zero) {
         val f = games.filter {
-            it.name.contains(q, true) && (!onlyFav || it.id in favs) && (!activeOnly || !isEnded(zero, it.id))
+            it.name.contains(q, true) && (!onlyFav || it.id in favs) && (!activeOnly || !isEnded(it))
         }
         when (sort) {
             1 -> f.sortedByDescending { it.playing }
@@ -108,7 +108,7 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(list, key = { it.id }) { g ->
-                val ended = isEnded(zero, g.id)
+                val ended = isEnded(g)
                 val c = comp[g.id]
                 Column(Modifier.clickable { onOpen(g) }) {
                     Box {

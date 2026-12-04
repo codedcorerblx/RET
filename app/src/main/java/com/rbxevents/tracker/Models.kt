@@ -57,5 +57,6 @@ data class AppSettings(
 const val MIN_INTERVAL = 5
 const val RECOMMENDED_INTERVAL = 30
 /** Hot watch keeps its own, stricter floor. */
-const val HOT_MIN_INTERVAL = 10
-const val ENDED_AFTER_MS = 6L * 3600 * 1000
+const val HOT_MIN_INTERVAL = 1
+const val ENDED_BELOW_PLAYERS = 1000
+const val NEW_GAME_GRACE_MS = 2L * 3600 * 1000

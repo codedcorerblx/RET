@@ -12,7 +12,7 @@ fun JSONObject.strOrNull(k: String): String? = str(k).ifEmpty { null }
 
 /** Thin typed wrapper over the Rust core. Every call runs on Dispatchers.IO and is logged for the Debug tab. */
 object Api {
-    private suspend fun call(op: String, args: JSONObject = JSONObject()): JSONObject =
+    private suspend fun call(op: String, args: JSONObject = JSONObject(), quiet: Boolean = false): JSONObject =
         withContext(Dispatchers.IO) {
             if (Repo.rateLimited()) throw IOException("Roblox is busy - waiting ${Repo.rateLimitSeconds()}s before retrying")
             // Every request carries the session cookie (when logged in); Rust attaches it to all roblox.com calls.
@@ -27,7 +27,7 @@ object Api {
                 throw IOException(e)
             }
             Repo.noteOk()
-            Repo.d("api", "$op ok in ${ms}ms")
+            if (!quiet) Repo.d("api", "$op ok in ${ms}ms")
             out
         }
 
@@ -50,11 +50,11 @@ object Api {
     suspend fun userInfo(cookie: String): Me =
         me(call("userInfo", JSONObject().put("cookie", cookie)).getJSONObject("data"))
 
-    suspend fun presence(cookie: String, ids: List<Long>, games: List<GameRef>): Map<Long, PresenceInfo> {
+    suspend fun presence(cookie: String, ids: List<Long>, games: List<GameRef>, quiet: Boolean = false): Map<Long, PresenceInfo> {
         val gs = JSONArray()
         games.forEach { gs.put(JSONObject().put("id", it.id).put("name", it.name).put("placeId", it.placeId)) }
         val args = JSONObject().put("cookie", cookie).put("userIds", JSONArray(ids)).put("games", gs)
-        return call("presence", args).getJSONArray("data").objs().associate { o ->
+        return call("presence", args, quiet).getJSONArray("data").objs().associate { o ->
             val ev = if (o.isNull("event")) null else o.getJSONObject("event").let {
                 EventInfo(it.optLong("gameId"), it.str("name"), it.optLong("placeId"), it.strOrNull("jobId"))
             }

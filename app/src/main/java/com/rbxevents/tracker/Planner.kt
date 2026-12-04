@@ -11,11 +11,11 @@ object Planner {
         games: List<Game>, comp: Map<Long, Pair<Int, Int>>, pres: Map<Long, PresenceInfo>,
         people: List<Person>, newIds: Set<Long>, zero: Map<Long, Long>
     ): List<Pick> = games.mapNotNull { g ->
-        if (isEnded(zero, g.id)) return@mapNotNull null
         val c = comp[g.id]
         val left = c?.let { it.second - it.first }
         if (left == 0) return@mapNotNull null // already 100%
         val here = people.filter { pres[it.id]?.event?.gameId == g.id }
+        if (isEnded(g) && here.isEmpty()) return@mapNotNull null // quiet game and nobody you follow is in it
         var score = minOf(left ?: 5, 10) * 3
         score += minOf((g.playing / 50).toInt(), 10)
         score += minOf(here.size * 8, 24)

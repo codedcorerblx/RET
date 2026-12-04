@@ -276,7 +276,7 @@ fun SettingsScreen(onLogin: () -> Unit) {
                     }
                     Text("Hot watch - fast checks for flagged people", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0, 10, 15, 20, 30, 60).forEach { v ->
+                        listOf(0, 1, 5, 10, 15, 30, 60).forEach { v ->
                             FilterChip(
                                 s.hotWatchSeconds == v, { hw = v.toString(); hwMsg = null; Repo.updateSettings(Repo.settings.value.copy(hotWatchSeconds = v)) },
                                 { Text(if (v == 0) "Off" else "${v}s") }, colors = chipColors()
