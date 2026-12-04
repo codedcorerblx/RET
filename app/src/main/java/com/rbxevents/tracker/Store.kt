@@ -18,7 +18,7 @@ class Store(ctx: Context) {
         smartPolling = p.getBoolean("sp", true), themeMode = p.getInt("tm", 0), accent = p.getInt("ac", 0),
         overlayEnabled = p.getBoolean("ov", false), overlaySize = p.getInt("os", 1).coerceIn(0, 2),
         overlayOpacity = p.getInt("oa", 90).coerceIn(30, 100), overlayOnlyRoblox = p.getBoolean("orb", false),
-        overlayRadial = p.getBoolean("orad", true)
+        overlayRadial = p.getBoolean("orad", true), overlaySlots = p.getString("oslots", DEFAULT_SLOTS) ?: DEFAULT_SLOTS
     )
 
     fun save(s: AppSettings) {
@@ -28,7 +28,7 @@ class Store(ctx: Context) {
             .putBoolean("nbd", s.notifyBadges).putInt("dg", s.digestMinutes).putBoolean("sp", s.smartPolling)
             .putInt("tm", s.themeMode).putInt("ac", s.accent)
             .putBoolean("ov", s.overlayEnabled).putInt("os", s.overlaySize).putInt("oa", s.overlayOpacity)
-            .putBoolean("orb", s.overlayOnlyRoblox).putBoolean("orad", s.overlayRadial).apply()
+            .putBoolean("orb", s.overlayOnlyRoblox).putBoolean("orad", s.overlayRadial).putString("oslots", s.overlaySlots).apply()
     }
 
     var seeded: Boolean

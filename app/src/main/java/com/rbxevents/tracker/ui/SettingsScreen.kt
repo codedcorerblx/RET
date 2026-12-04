@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,7 +28,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rbxevents.tracker.BuildConfig
+import com.rbxevents.tracker.DEFAULT_SLOTS
 import com.rbxevents.tracker.MIN_INTERVAL
+import com.rbxevents.tracker.OVERLAY_ACTIONS
+import com.rbxevents.tracker.parseSlots
 import com.rbxevents.tracker.canOverlay
 import com.rbxevents.tracker.hasUsageAccess
 import com.rbxevents.tracker.openUrl
@@ -272,6 +276,18 @@ fun SettingsScreen(onLogin: () -> Unit) {
                     SwitchRow("Tap opens a 4-button radial menu", s.overlayRadial) {
                         Repo.updateSettings(Repo.settings.value.copy(overlayRadial = it))
                     }
+                    if (s.overlayRadial) {
+                        Text("Menu buttons", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                        val slots = parseSlots(s.overlaySlots)
+                        slots.forEachIndexed { i, id ->
+                            SlotPicker(i + 1, id) { pick ->
+                                val l = slots.toMutableList(); l[i] = pick
+                                Repo.updateSettings(Repo.settings.value.copy(overlaySlots = l.joinToString(",")))
+                            }
+                        }
+                        TextButton(onClick = { Repo.updateSettings(Repo.settings.value.copy(overlaySlots = DEFAULT_SLOTS)) }, contentPadding = PaddingValues(0.dp)) { Text("Reset buttons") }
+                        Text("Pie gesture: long-press the bubble, slide onto a button and let go.", color = Rbx.Offline, fontSize = 11.sp)
+                    }
                     SwitchRow("Only show while Roblox is open", s.overlayOnlyRoblox) {
                         Repo.updateSettings(Repo.settings.value.copy(overlayOnlyRoblox = it))
                     }
@@ -346,4 +362,22 @@ private fun IntervalField(label: String, value: String, min: Int, hint: String, 
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
+}
+
+@Composable
+private fun SlotPicker(n: Int, id: String, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val cur = OVERLAY_ACTIONS.firstOrNull { it.id == id } ?: OVERLAY_ACTIONS[0]
+    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Button $n", color = Rbx.Sub, modifier = Modifier.width(84.dp))
+        Text("${cur.glyph}  ${cur.label}", modifier = Modifier.weight(1f))
+        Box {
+            Icon(Icons.Filled.ArrowDropDown, null)
+            DropdownMenu(open, { open = false }) {
+                OVERLAY_ACTIONS.forEach { a ->
+                    DropdownMenuItem(text = { Text("${a.glyph}  ${a.label}") }, onClick = { onPick(a.id); open = false })
+                }
+            }
+        }
+    }
 }

@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.text.format.DateUtils
 import com.rbxevents.tracker.ui.ACCENTS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,18 +57,21 @@ class OverlayService : Service() {
     private var panel: LinearLayout? = null
     private var job: Job? = null
     private var hiddenUntil = 0L
-    private var closedAt = 0L
+    private var closedAt = 0L   // when the panel/menu was last dismissed
+    private var downAt = 0L     // when the current touch on the bubble began
     private var inRoblox = true
     private var lastScan = 0L
     private var lastCount = 0
     private var builtSize = -1
 
     // radial menu + panel mode
-    private class Sat(val view: FrameLayout, val lp: WindowManager.LayoutParams, val sx: Int, val sy: Int, val tx: Int, val ty: Int)
+    private class Sat(val view: FrameLayout, val lp: WindowManager.LayoutParams, val sx: Int, val sy: Int, val tx: Int, val ty: Int, val id: String)
     private var menuOpen = false
     private val sats = mutableListOf<Sat>()
     private var satBadge: TextView? = null
-    private var panelMode = "live" // live | badges
+    private var pieActive = false   // long-press + drag onto a button + release
+    private var hover = -1
+    private var panelMode = "live" // live | badges | timeline
     private var badgeView: BadgeView? = null
     private val autoClose = Runnable { closeMenu() }
 
@@ -149,12 +154,13 @@ class OverlayService : Service() {
     private fun touchListener(lp: WindowManager.LayoutParams) = View.OnTouchListener { _, e ->
         when (e.action) {
             MotionEvent.ACTION_DOWN -> {
-                dragDownX = e.rawX; dragDownY = e.rawY; startX = lp.x; startY = lp.y
+                downAt = System.currentTimeMillis(); dragDownX = e.rawX; dragDownY = e.rawY; startX = lp.x; startY = lp.y
                 moved = false; longPressed = false
-                main.postDelayed(longPress, 700)
+                main.postDelayed(longPress, if (Repo.settings.value.overlayRadial) 400 else 700)
                 true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pieActive) { updateHover(e.rawX, e.rawY); return@OnTouchListener true }
                 val dx = e.rawX - dragDownX
                 val dy = e.rawY - dragDownY
                 if (!moved && (abs(dx) > dp(6) || abs(dy) > dp(6))) { moved = true; main.removeCallbacks(longPress); closePanel(); closeMenu() }
@@ -167,10 +173,11 @@ class OverlayService : Service() {
             }
             MotionEvent.ACTION_UP -> {
                 main.removeCallbacks(longPress)
-                if (!longPressed) { if (moved) snap(lp) else onBubbleTap() }
+                if (pieActive) finishPie()
+                else if (!longPressed) { if (moved) snap(lp) else onBubbleTap() }
                 true
             }
-            MotionEvent.ACTION_CANCEL -> { main.removeCallbacks(longPress); true }
+            MotionEvent.ACTION_CANCEL -> { main.removeCallbacks(longPress); if (pieActive) { pieActive = false; closeMenu() }; true }
             else -> false
         }
     }
@@ -181,7 +188,16 @@ class OverlayService : Service() {
     private var startY = 0
     private var moved = false
     private var longPressed = false
-    private val longPress = Runnable { longPressed = true; hideFor(60) }
+    private val longPress = Runnable {
+        longPressed = true
+        if (Repo.settings.value.overlayRadial) { // pie gesture: menu opens now, drag onto a button, release to pick
+            pieActive = true
+            hover = -1
+            if (!menuOpen) openMenu()
+            main.removeCallbacks(autoClose)
+            bubble?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        } else hideFor(60)
+    }
 
     private fun snap(lp: WindowManager.LayoutParams) {
         val dm = resources.displayMetrics
@@ -269,10 +285,11 @@ class OverlayService : Service() {
         val grey = 0xFFBDBEBE.toInt()
 
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        head.addView(tv(if (panelMode == "badges") "Badges" else "Event Tracker", 15f, white, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(tv(when (panelMode) { "badges" -> "Badges"; "timeline" -> "Recent events"; else -> "Event Tracker" }, 15f, white, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(tv("✕", 16f, grey).apply { setOnClickListener { closePanel() }; setPadding(dp(8), 0, 0, 0) })
         p.addView(head)
         if (panelMode == "badges") { badgesBody(p, white, grey); addFooter(p); return }
+        if (panelMode == "timeline") { timelineBody(p, white, grey); addFooter(p); return }
 
         val live = liveList()
         if (live.isEmpty()) {
@@ -317,7 +334,9 @@ class OverlayService : Service() {
 
     private fun onBubbleTap() {
         if (panel != null) { closePanel(); return }
-        if (System.currentTimeMillis() - closedAt < 300) return // the tap that just dismissed the panel
+        // Touching the bubble also counts as an "outside" touch for the menu/panel, which closes it on touch-down.
+        // If it was dismissed by this very touch, the tap was the close - don't reopen it on touch-up.
+        if (closedAt >= downAt - 150) return
         if (!Repo.settings.value.overlayRadial) { panelMode = "live"; openPanel(); return }
         if (menuOpen) closeMenu() else openMenu()
     }
@@ -332,7 +351,7 @@ class OverlayService : Service() {
         val onLeft = cx < dm.widthPixels / 2
         // Fan away from the edge we're docked to; tilt the arc when we're near the top/bottom.
         val tilt = when { cy < radius + satSize -> 40.0; cy > dm.heightPixels - radius - satSize -> -40.0; else -> 0.0 }
-        val defs = listOf("▶" to "Join latest star", "👥" to "Live now", "🏆" to "Badges", "🔕" to "Mute 1h")
+        val slots = parseSlots(Repo.settings.value.overlaySlots).map { id -> OVERLAY_ACTIONS.firstOrNull { it.id == id } ?: OVERLAY_ACTIONS[0] }
         listOf(-67.5, -22.5, 22.5, 67.5).forEachIndexed { i, deg ->
             val a = Math.toRadians(deg + tilt)
             val tx = (cx + (radius * cos(a)).toInt() * (if (onLeft) 1 else -1) - satSize / 2).coerceIn(0, dm.widthPixels - satSize)
@@ -343,12 +362,12 @@ class OverlayService : Service() {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2F3133.toInt()); setStroke(dp(2), accent()) }
                 elevation = dp(6).toFloat()
                 alpha = 0f
-                contentDescription = defs[i].second
+                contentDescription = slots[i].label
                 setOnClickListener { onSat(i) }
             }
-            v.addView(TextView(this).apply { text = defs[i].first; textSize = if (satSize < dp(40)) 14f else 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) },
+            v.addView(TextView(this).apply { text = slots[i].glyph; textSize = if (satSize < dp(40)) 14f else 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) },
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            if (i == 1) {
+            if (slots[i].id == "live") {
                 val b = TextView(this).apply {
                     textSize = 9f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE5484D.toInt()) }
@@ -366,7 +385,7 @@ class OverlayService : Service() {
                 gravity = Gravity.TOP or Gravity.START; x = sx; y = sy
             }
             wm.addView(v, lp)
-            sats.add(Sat(v, lp, sx, sy, tx, ty))
+            sats.add(Sat(v, lp, sx, sy, tx, ty, slots[i].id))
         }
         menuOpen = true
         styleMute()
@@ -391,6 +410,7 @@ class OverlayService : Service() {
     private fun closeMenu(animate: Boolean = true) {
         if (!menuOpen) return
         menuOpen = false
+        closedAt = System.currentTimeMillis()
         main.removeCallbacks(autoClose)
         val list = sats.toList()
         sats.clear()
@@ -421,27 +441,73 @@ class OverlayService : Service() {
     }
 
     private fun styleMute() {
-        val s = sats.getOrNull(3) ?: return
+        val s = sats.firstOrNull { it.id == "mute" } ?: return
         (s.view.background as? GradientDrawable)?.setColor(if (Repo.muteAllActive()) 0xFF8A2A31.toInt() else 0xFF2F3133.toInt())
     }
 
     private fun onSat(i: Int) {
         main.removeCallbacks(autoClose)
         main.postDelayed(autoClose, 6000)
-        when (i) {
-            0 -> {
+        sats.getOrNull(i)?.let { runAction(it.id) }
+    }
+
+    private fun updateHover(x: Float, y: Float) {
+        val m = dp(10)
+        val idx = sats.indexOfFirst { x >= it.lp.x - m && x <= it.lp.x + it.lp.width + m && y >= it.lp.y - m && y <= it.lp.y + it.lp.height + m }
+        if (idx == hover) return
+        sats.forEachIndexed { i, s ->
+            val on = i == idx
+            s.view.animate().scaleX(if (on) 1.3f else 1f).scaleY(if (on) 1.3f else 1f).setDuration(90).start()
+            (s.view.background as? GradientDrawable)?.setStroke(dp(if (on) 3 else 2), if (on) Color.WHITE else accent())
+        }
+        if (idx >= 0) bubble?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        hover = idx
+    }
+
+    private fun finishPie() {
+        val h = hover
+        pieActive = false
+        hover = -1
+        val id = sats.getOrNull(h)?.id
+        if (id != null) runAction(id)
+        closeMenu()
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun share(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun runAction(id: String) {
+        val newest = Repo.games.value.maxByOrNull { it.created }
+        when (id) {
+            "join_star" -> {
                 // the star who joined an event most recently (falls back to whoever is live)
                 val best = liveList().maxByOrNull { (p, _) -> Repo.history.value.lastOrNull { it.userId == p.id && it.kind == "event" }?.t ?: 0L }
-                if (best == null) Toast.makeText(this, "No stars or admins in events right now", Toast.LENGTH_SHORT).show()
+                if (best == null) toast("No stars or admins in events right now")
                 else { joinGame(this, best.second.placeId, best.second.jobId); closeMenu() }
             }
-            1 -> { closeMenu(); panelMode = "live"; openPanel() }
-            2 -> { closeMenu(); panelMode = "badges"; openPanel(); loadBadges() }
-            3 -> {
+            "live" -> { closeMenu(); panelMode = "live"; openPanel() }
+            "badges" -> { closeMenu(); panelMode = "badges"; openPanel(); loadBadges() }
+            "timeline" -> { closeMenu(); panelMode = "timeline"; openPanel() }
+            "mute" -> {
                 val on = Repo.toggleMuteAll(60)
-                Toast.makeText(this, if (on) "All alerts muted for 1 hour" else "Alerts unmuted", Toast.LENGTH_SHORT).show()
+                toast(if (on) "All alerts muted for 1 hour" else "Alerts unmuted")
                 styleMute()
             }
+            "play_newest" -> if (newest == null) toast("No games loaded yet") else { joinGame(this, newest.placeId); closeMenu() }
+            "share_newest" -> if (newest == null) toast("No games loaded yet") else {
+                closeMenu(); share("${newest.name} https://www.roblox.com/games/${newest.placeId}")
+            }
+            "refresh" -> {
+                toast("Refreshing…")
+                Repo.scope.launch { Repo.refreshGames(); Repo.refreshPresence(force = true) }
+                closeMenu()
+            }
+            "open_app" -> { closeMenu(); startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            "hide" -> hideFor(60)
         }
     }
 
@@ -461,6 +527,19 @@ class OverlayService : Service() {
         Repo.scope.launch(Dispatchers.Main) {
             badgeView = try { base.copy(list = Api.badges(target.first, me.id)) } catch (e: Exception) { base.copy(error = e.message ?: "failed") }
             if (panel != null && panelMode == "badges") rebuildPanel()
+        }
+    }
+
+    private fun timelineBody(p: LinearLayout, white: Int, grey: Int) {
+        val items = Repo.alerts.value.take(8)
+        if (items.isEmpty()) p.addView(tv("Nothing yet - events will show up here", 13f, grey).apply { setPadding(0, dp(10), 0, dp(4)) })
+        items.forEach { a ->
+            val icon = when (a.kind) { "game" -> "🎮"; "star" -> "⭐"; "badge" -> "🏆"; else -> "•" }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+            col.addView(tv("$icon ${a.title}", 13f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            val ago = DateUtils.getRelativeTimeSpanString(a.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+            col.addView(tv("${a.text} · $ago", 11f, grey).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            p.addView(col)
         }
     }
 
