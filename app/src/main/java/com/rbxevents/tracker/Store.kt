@@ -22,7 +22,7 @@ class Store(ctx: Context) {
         autoJoin = p.getBoolean("aj", false), autoJoinDelay = p.getInt("ajd", 3).coerceIn(1, 10),
         autoJoinCooldownMin = p.getInt("ajc", 5).coerceIn(1, 120), autoJoinNewGames = p.getBoolean("ajn", false),
         autoJoinSkipIfBusy = p.getBoolean("ajs", true),
-        hotWatchSeconds = p.getInt("hw", 0).let { if (it <= 0) 0 else it.coerceAtLeast(MIN_INTERVAL) }
+        hotWatchSeconds = p.getInt("hw", 0).let { if (it <= 0) 0 else it.coerceAtLeast(HOT_MIN_INTERVAL) }
     )
 
     fun save(s: AppSettings) {

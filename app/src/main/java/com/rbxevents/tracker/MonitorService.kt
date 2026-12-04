@@ -78,7 +78,7 @@ class MonitorService : Service() {
         launch {
             while (isActive) {
                 val s = Repo.settings.value
-                if (s.autoJoin && s.hotWatchSeconds >= MIN_INTERVAL) {
+                if (s.autoJoin && s.hotWatchSeconds >= HOT_MIN_INTERVAL) {
                     runCatching { Repo.refreshHot() }
                     delay(s.hotWatchSeconds * 1000L)
                 } else {

@@ -56,4 +56,6 @@ data class AppSettings(
 /** Hard floor for any polling interval. Below RECOMMENDED_INTERVAL the UI shows a yellow warning. */
 const val MIN_INTERVAL = 5
 const val RECOMMENDED_INTERVAL = 30
+/** Hot watch keeps its own, stricter floor. */
+const val HOT_MIN_INTERVAL = 10
 const val ENDED_AFTER_MS = 6L * 3600 * 1000
