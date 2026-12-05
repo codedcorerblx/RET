@@ -6,7 +6,8 @@ use std::thread;
 
 type R = Result<Value, String>;
 
-const EVENT_GROUP: u64 = 4111519;
+/// Official Roblox event group + "Live on Roblox".
+const GROUPS: [(u64, &str); 2] = [(4111519, "event"), (13997470, "live")];
 
 pub fn dispatch(op: &str, args: &str) -> String {
     let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
@@ -25,6 +26,7 @@ pub fn dispatch(op: &str, args: &str) -> String {
         "recentBadges" => recent_badges(&a),
         "media" => media(&a),
         "serverInfo" => server_info(&a),
+        "events" => events(&a),
         "headshots" => Ok(json!(headshots(&ids_of(&a, "ids")))),
         _ => Err(format!("unknown op {op}")),
     };
@@ -85,12 +87,47 @@ fn headshots(ids: &[u64]) -> HashMap<String, String> {
 
 // ---------- games ----------
 
-fn group_games() -> Result<Vec<Value>, String> {
+/// Games of every tracked group, de-duplicated, each tagged with its "source". One failing group is tolerated.
+fn all_group_games() -> Result<Vec<Value>, String> {
+    let mut out: Vec<Value> = vec![];
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut first_err: Option<String> = None;
+    let mut ok_any = false;
+    for (gid, src) in GROUPS {
+        match group_games_of(gid) {
+            Ok(list) => {
+                ok_any = true;
+                for mut g in list {
+                    if let Some(id) = g["id"].as_u64() {
+                        if !seen.insert(id) {
+                            continue;
+                        }
+                    }
+                    if let Some(o) = g.as_object_mut() {
+                        o.insert("source".into(), json!(src));
+                    }
+                    out.push(g);
+                }
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if !ok_any {
+        return Err(first_err.unwrap_or_else(|| "no games".into()));
+    }
+    Ok(out)
+}
+
+fn group_games_of(group: u64) -> Result<Vec<Value>, String> {
     let mut all = vec![];
     let mut cursor = String::new();
     for _ in 0..20 {
         let mut url = format!(
-            "https://games.roblox.com/v2/groups/{EVENT_GROUP}/gamesV2?accessFilter=2&limit=100&sortOrder=Desc"
+            "https://games.roblox.com/v2/groups/{group}/gamesV2?accessFilter=2&limit=100&sortOrder=Desc"
         );
         if !cursor.is_empty() {
             url.push_str("&cursor=");
@@ -109,7 +146,7 @@ fn group_games() -> Result<Vec<Value>, String> {
 }
 
 fn games() -> R {
-    let base = group_games()?;
+    let base = all_group_games()?;
     let ids: Vec<u64> = base.iter().filter_map(|g| g["id"].as_u64()).collect();
     let (details, thumbs) = thread::scope(|sc| {
         let d = sc.spawn(|| {
@@ -161,6 +198,7 @@ fn games() -> R {
                 "description": d.and_then(|d| d["description"].as_str()).or(g["description"].as_str()).unwrap_or(""),
                 "placeId": place,
                 "created": g["created"].as_str().unwrap_or(""),
+                "source": g["source"].as_str().unwrap_or("event"),
                 "playing": num("playing"),
                 "visits": num("visits"),
                 "favorites": num("favoritedCount"),
@@ -174,7 +212,7 @@ fn games() -> R {
 /// Lightweight new-game check: only the group listing, diffed against known ids.
 fn check_new(a: &Value) -> R {
     let known: HashSet<u64> = ids_of(a, "known").into_iter().collect();
-    let base = group_games()?;
+    let base = all_group_games()?;
     let all: Vec<Value> = base
         .iter()
         .filter_map(|g| {
@@ -554,4 +592,60 @@ fn server_info(a: &Value) -> R {
         }
     }
     Ok(json!({"found": false, "scanned": scanned}))
+}
+
+// ---------- virtual events (scheduled in-game events) ----------
+
+/// Scheduled events for many universes. Needs no login. A few at a time to stay under Roblox's rate limit.
+fn events(a: &Value) -> R {
+    let us = ids_of(a, "universes");
+    let results: Mutex<Vec<Value>> = Mutex::new(vec![]);
+    let err: Mutex<String> = Mutex::new(String::new());
+    for batch in us.chunks(5) {
+        thread::scope(|sc| {
+            for &u in batch {
+                let (results, err) = (&results, &err);
+                sc.spawn(move || {
+                    let url = format!("https://apis.roblox.com/virtual-events/v1/universes/{u}/virtual-events");
+                    match request("GET", &url, None, None) {
+                        Ok(v) => {
+                            let evs: Vec<Value> = v["data"]
+                                .as_array()
+                                .cloned()
+                                .unwrap_or_default()
+                                .iter()
+                                .map(|e| {
+                                    json!({
+                                        "id": e["id"].as_str().map(|s| s.to_string()).unwrap_or_else(|| e["id"].to_string()),
+                                        "title": e["displayTitle"].as_str().filter(|s| !s.is_empty()).or(e["title"].as_str()).unwrap_or(""),
+                                        "desc": e["displayDescription"].as_str().filter(|s| !s.is_empty()).or(e["description"].as_str()).unwrap_or(""),
+                                        "start": e["eventTime"]["startUtc"].as_str().unwrap_or(""),
+                                        "end": e["eventTime"]["endUtc"].as_str().unwrap_or(""),
+                                        "host": e["host"]["hostName"].as_str().unwrap_or(""),
+                                    })
+                                })
+                                .collect();
+                            if let Ok(mut g) = results.lock() {
+                                g.push(json!({"universeId": u, "events": evs}));
+                            }
+                        }
+                        Err(e) => {
+                            if let Ok(mut g) = err.lock() {
+                                *g = e;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+    let e = err.into_inner().unwrap_or_default();
+    if e.contains("429") {
+        return Err(e); // let the app back off
+    }
+    let r = results.into_inner().unwrap_or_default();
+    if r.is_empty() && !e.is_empty() {
+        return Err(e);
+    }
+    Ok(Value::Array(r))
 }

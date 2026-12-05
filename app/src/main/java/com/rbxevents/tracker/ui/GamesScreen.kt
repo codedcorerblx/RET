@@ -2,14 +2,22 @@ package com.rbxevents.tracker.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,12 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.rbxevents.tracker.*
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -42,6 +46,7 @@ fun ageLabel(iso: String): String {
     }.getOrDefault("")
 }
 
+/** "Discover": search, filter pills, a scheduled-events carousel and a grid of experience tiles. */
 @Composable
 fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
     val games by Repo.games.collectAsState()
@@ -52,16 +57,18 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
     val offline by Repo.offline.collectAsState()
     val newIds by Repo.newGameIds.collectAsState()
     val comp by Repo.completion.collectAsState()
-    val zero by Repo.zeroSince.collectAsState()
+    val events by Repo.events.collectAsState()
     val scope = rememberCoroutineScope()
     var q by remember { mutableStateOf("") }
     var sort by remember { mutableIntStateOf(0) }
+    var src by remember { mutableIntStateOf(0) } // 0 all, 1 event group, 2 Live on Roblox
     var onlyFav by remember { mutableStateOf(false) }
     var activeOnly by remember { mutableStateOf(false) }
 
-    val list = remember(games, q, sort, onlyFav, activeOnly, favs, zero) {
+    val list = remember(games, q, sort, src, onlyFav, activeOnly, favs) {
         val f = games.filter {
-            it.name.contains(q, true) && (!onlyFav || it.id in favs) && (!activeOnly || !isEnded(it))
+            it.name.contains(q, true) && (!onlyFav || it.id in favs) && (!activeOnly || !isEnded(it)) &&
+                (src == 0 || (src == 1 && it.source == "event") || (src == 2 && it.source == "live"))
         }
         when (sort) {
             1 -> f.sortedByDescending { it.playing }
@@ -69,11 +76,12 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
             else -> f.sortedByDescending { it.created }
         }
     }
+    val feed = remember(events, games) { Repo.eventFeed() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenTitle("Event Games") {
+        ScreenTitle("Discover") {
             IconButton(onClick = onHub) { Icon(Icons.Filled.EmojiEvents, "Badge hub") }
-            IconButton(onClick = { scope.launch { Repo.refreshGames(); Repo.loadFavorites() } }) {
+            IconButton(onClick = { scope.launch { Repo.refreshGames(); Repo.refreshEvents(batch = 15); Repo.loadFavorites() } }) {
                 Icon(Icons.Filled.Refresh, "Refresh")
             }
         }
@@ -82,21 +90,22 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
         }
         OutlinedTextField(
             value = q, onValueChange = { q = it }, singleLine = true,
-            placeholder = { Text("Search event games") },
+            placeholder = { Text("Search ${games.size} games") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(24.dp)
+            shape = RoundedCornerShape(50),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Rbx.Card, unfocusedContainerColor = Rbx.Card,
+                focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent
+            ),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         )
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("Newest", "Most played", "A-Z").forEachIndexed { i, l ->
-                FilterChip(sort == i, { sort = i }, { Text(l) }, colors = chipColors())
-            }
-        }
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(activeOnly, { activeOnly = !activeOnly }, { Text("Active only") }, colors = chipColors())
-            if (me != null) FilterChip(onlyFav, { onlyFav = !onlyFav }, { Text("Favorites") }, colors = chipColors())
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All", "Event games", "Live on Roblox").forEachIndexed { i, l -> FilterChip(src == i, { src = i }, { Text(l) }) }
+            Spacer(Modifier.width(6.dp))
+            listOf("Newest", "Most played", "A-Z").forEachIndexed { i, l -> FilterChip(sort == i, { sort = i }, { Text(l) }) }
+            Spacer(Modifier.width(6.dp))
+            FilterChip(activeOnly, { activeOnly = !activeOnly }, { Text("Active only") })
+            if (me != null) FilterChip(onlyFav, { onlyFav = !onlyFav }, { Text("Favorites") })
         }
         if (loading && games.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) { CircularProgressIndicator() }
@@ -104,55 +113,30 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
             Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) { Text(err ?: "No games found", color = Rbx.Sub) }
         }
         if (games.isNotEmpty()) LazyVerticalGrid(
-            GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)
+            GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            items(list, key = { it.id }) { g ->
-                val ended = isEnded(g)
-                val c = comp[g.id]
-                Column(Modifier.clickable { onOpen(g) }) {
-                    Box {
-                        AsyncImage(
-                            model = g.thumb, contentDescription = g.name, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Rbx.Card)
-                        )
-                        if (g.id in newIds) Tag("NEW", Rbx.Blue, Modifier.align(Alignment.TopStart).padding(6.dp))
-                        else if (ended) Tag("ENDED?", Rbx.Offline, Modifier.align(Alignment.TopStart).padding(6.dp))
-                        if (me != null) {
-                            val fav = g.id in favs
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp).clip(CircleShape)
-                                    .background(Color(0x99000000))
-                                    .clickable { scope.launch { Repo.setFavorite(g.id, !fav) } },
-                                Alignment.Center
-                            ) {
-                                Icon(
-                                    if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "Favorite",
-                                    tint = if (fav) Rbx.Red else Color.White, modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text(g.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Person, null, tint = Rbx.Sub, modifier = Modifier.size(14.dp))
-                        val age = ageLabel(g.created)
-                        Text(" ${fmtCount(g.playing)} playing" + if (age.isNotEmpty()) " · $age" else "", color = Rbx.Sub, fontSize = 12.sp)
-                    }
-                    if (c != null) {
-                        if (c.first == c.second) Text("All ${c.second} badges", color = Rbx.Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        else Text("${c.first}/${c.second} badges", color = Rbx.Offline, fontSize = 11.sp)
+            if (feed.isNotEmpty() && q.isBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text("Events happening in games", fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(feed.take(14), key = { "${it.first.id}-${it.second.id}" }) { (g, e) -> EventCard(g, e) { onOpen(g) } }
                     }
                 }
             }
+            items(list, key = { it.id }) { g ->
+                val c = comp[g.id]
+                val foot = buildList {
+                    if (g.source == "live") add("Live on Roblox")
+                    c?.let { add(if (it.first == it.second) "✓ all ${it.second} badges" else "${it.first}/${it.second} badges") }
+                    ageLabel(g.created).takeIf { it.isNotEmpty() }?.let { add("added $it ago") }
+                }.joinToString(" · ")
+                GameTile(
+                    g, tag = gameTag(g, events[g.id], g.id in newIds, isEnded(g)), footnote = foot,
+                    fav = if (me != null) g.id in favs else null,
+                    onFav = { scope.launch { Repo.setFavorite(g.id, g.id !in favs) } }
+                ) { onOpen(g) }
+            }
         }
     }
-}
-
-@Composable
-private fun Tag(text: String, bg: Color, modifier: Modifier) {
-    Text(
-        text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 2.dp)
-    )
 }

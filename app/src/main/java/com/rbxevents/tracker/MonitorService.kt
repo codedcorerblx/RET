@@ -66,6 +66,14 @@ class MonitorService : Service() {
                 delay(5 * 60_000L)
             }
         }
+        // scheduled in-game events (one slow request per game; the Repo caches for 15 min)
+        launch {
+            delay(45_000)
+            while (isActive) {
+                runCatching { Repo.refreshEvents(batch = 10) }
+                delay(60_000)
+            }
+        }
         // badges earned
         launch {
             delay(30_000)

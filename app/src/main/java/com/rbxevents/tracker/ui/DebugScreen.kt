@@ -87,6 +87,7 @@ fun DebugScreen() {
                     Triple("Presence", "presence", "presence"),
                     Triple("Hot watch", "hot", ""),
                     Triple("Game stats", "games", ""),
+                    Triple("Game events", "events", ""),
                     Triple("Badges", "badges", ""),
                     Triple("Badge hub", "hub", ""),
                 ).forEach { (label, key, effKey) ->

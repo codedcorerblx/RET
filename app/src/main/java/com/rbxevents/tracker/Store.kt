@@ -123,13 +123,37 @@ class Store(ctx: Context) {
     var gamesCache: List<Game>
         get() = runCatching {
             JSONArray(p.getString("gcache", "[]")).objs().map {
-                Game(it.getLong("id"), it.str("n"), it.str("d"), it.optLong("p"), it.optLong("pl"), it.optLong("v"), it.optLong("f"), it.strOrNull("t"), it.str("c"))
+                Game(it.getLong("id"), it.str("n"), it.str("d"), it.optLong("p"), it.optLong("pl"), it.optLong("v"), it.optLong("f"), it.strOrNull("t"), it.str("c"), it.str("s").ifEmpty { "event" })
             }
         }.getOrDefault(emptyList())
         set(v) {
             val a = JSONArray()
-            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.description.take(600)).put("p", it.placeId).put("pl", it.playing).put("v", it.visits).put("f", it.favorites).put("t", it.thumb ?: "").put("c", it.created)) }
+            v.forEach { a.put(JSONObject().put("id", it.id).put("n", it.name).put("d", it.description.take(600)).put("p", it.placeId).put("pl", it.playing).put("v", it.visits).put("f", it.favorites).put("t", it.thumb ?: "").put("c", it.created).put("s", it.source)) }
             p.edit().putString("gcache", a.toString()).apply()
+        }
+
+    /** gameId -> epoch ms we last fetched its scheduled events */
+    var eventsAt: Map<Long, Long>
+        get() = longMap("evat")
+        set(v) { putLongMap("evat", v) }
+
+    var eventsCache: Map<Long, List<GameEvent>>
+        get() = runCatching {
+            val o = JSONObject(p.getString("evcache", "{}")!!)
+            o.keys().asSequence().associate { k ->
+                k.toLong() to o.getJSONArray(k).objs().map {
+                    GameEvent(it.str("i"), k.toLong(), it.str("t"), it.str("d"), it.getLong("s"), it.getLong("e"), it.str("h"))
+                }
+            }
+        }.getOrDefault(emptyMap())
+        set(v) {
+            val o = JSONObject()
+            v.forEach { (k, l) ->
+                val a = JSONArray()
+                l.forEach { a.put(JSONObject().put("i", it.id).put("t", it.title).put("d", it.desc).put("s", it.startMs).put("e", it.endMs).put("h", it.host)) }
+                o.put(k.toString(), a)
+            }
+            p.edit().putString("evcache", o.toString()).apply()
         }
 
     fun setWidget(live: String, newest: String) { p.edit().putString("w_live", live).putString("w_new", newest).apply() }

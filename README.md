@@ -17,6 +17,9 @@ Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --rel
 ## Features
 Overview (alerts, badge progress, play time, live stars) - Games (age, NEW / ENDED? tags, completion, offline cache, screenshots, per-game alerts) - Badge hub (missing badges by rarity, wishlist) - Stars & Admins (drag to reorder, pin, mute, activity-by-hour history, server size) - Settings (digest, quiet hours, smart polling, themes, backup) - Debug tab (service status, loop timings, rate-limit state, request log, test notifications) - home-screen widget and Quick Settings tile.
 
+## Games & events
+Tracks games from two groups: the official event group (4111519) and **Live on Roblox** (13997470). Every game also shows its scheduled in-game events (Roblox virtual-events API): a carousel on Home / Discover, per-game schedule, LIVE / EVENT SOON tags, and a ranking boost in *Next up*. Schedules are fetched slowly (a few games a minute, cached 15 min) to respect Roblox's rate limit.
+
 ## Autopilot (v1.2)
 - **Auto-join:** flag people with *Auto-join* in their menu. When they enter an event a cancellable countdown appears and Roblox opens on their server. Guard rails: master switch, cooldown, skips if you're already in an event, honours quiet hours / mute-all / muted people, and a bubble ⚡ kill-switch button. Needs the "Display over other apps" permission (also what lets the app start Roblox from the background).
 - **Hot watch:** optional presence loop (1 s minimum; mind the ~60 requests/min limit) for only the first 3 auto-join people.

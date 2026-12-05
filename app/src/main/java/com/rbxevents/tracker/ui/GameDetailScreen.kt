@@ -9,6 +9,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -23,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -47,9 +49,10 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val wish by Repo.wishlist.collectAsState()
     val watch by Repo.watch.collectAsState()
-    val zero by Repo.zeroSince.collectAsState()
+    val events by Repo.events.collectAsState()
     var media by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(game.id) { media = runCatching { Api.media(game.id) }.getOrDefault(emptyList()) }
+    LaunchedEffect(game.id) { Repo.refreshEvents(only = listOf(game.id), force = true) }
 
     LaunchedEffect(game.id, me?.id) {
         badges = null; err = null
@@ -62,26 +65,31 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
     val shown = (when (filter) { 1 -> b?.filter { !it.awarded }; 2 -> b?.filter { it.awarded }; else -> b } ?: emptyList())
         .sortedByDescending { it.id in wish } // wishlisted first (stable)
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // ---- hero banner ----
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "${game.name} https://www.roblox.com/games/${game.placeId}")
-                    ctx.startActivity(Intent.createChooser(send, null))
-                }) { Icon(Icons.Filled.Share, "Share") }
-            }
-        }
-        item {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxWidth().height(280.dp)) {
                 AsyncImage(
-                    model = game.thumb, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(120.dp).clip(RoundedCornerShape(16.dp)).background(Rbx.Card)
+                    model = media.firstOrNull() ?: game.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().background(Rbx.Card)
                 )
-                Spacer(Modifier.width(14.dp))
-                Text(game.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color(0xF0000000)))))
+                Row(Modifier.fillMaxWidth().padding(10.dp)) {
+                    HeroButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+                    Spacer(Modifier.weight(1f))
+                    HeroButton({
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, "${game.name} https://www.roblox.com/games/${game.placeId}")
+                        ctx.startActivity(Intent.createChooser(send, null))
+                    }) { Icon(Icons.Filled.Share, "Share", tint = Color.White) }
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    Text(game.name, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, letterSpacing = (-0.5).sp)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Pill("${fmtCount(game.playing)} PLAYING", Color(0x99000000))
+                        Pill(if (game.source == "live") "LIVE ON ROBLOX" else "EVENT GAME", Rbx.Blue)
+                    }
+                }
             }
         }
         item {
@@ -101,6 +109,27 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                 Mini("Playing", fmtCount(game.playing), Modifier.weight(1f))
                 Mini("Visits", fmtCount(game.visits), Modifier.weight(1f))
                 Mini("Favorites", fmtCount(game.favorites), Modifier.weight(1f))
+            }
+        }
+        item {
+            val now = System.currentTimeMillis()
+            val upcoming = events[game.id].orEmpty().filter { it.state(now) != 2 }.sortedBy { it.startMs }
+            if (upcoming.isNotEmpty()) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SectionTitle("In-game events")
+                upcoming.forEach { e ->
+                    val live = e.state(now) == 0
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Rbx.Surface).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(e.title.ifEmpty { "Event" }, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(e.startMs)),
+                                color = Rbx.Sub, fontSize = 12.sp
+                            )
+                            if (e.host.isNotEmpty()) Text("by ${e.host}", color = Rbx.Offline, fontSize = 11.sp)
+                        }
+                        Pill(if (live) "LIVE" else "IN ${spanLabel(e.startMs - now).uppercase()}", if (live) Rbx.Green else Rbx.Card, fg = if (live) Color.White else Rbx.Text)
+                    }
+                }
             }
         }
         item {
@@ -209,4 +238,12 @@ private fun Mini(label: String, value: String, modifier: Modifier) {
         Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
         Text(label, color = Rbx.Sub, fontSize = 11.sp)
     }
+}
+
+@Composable
+private fun HeroButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.statusBarsPadding().size(42.dp).clip(CircleShape).background(Color(0x88000000)).clickable(onClick = onClick),
+        Alignment.Center
+    ) { content() }
 }

@@ -34,7 +34,8 @@ object Api {
     suspend fun games(): List<Game> = call("games").getJSONArray("data").objs().map {
         Game(
             it.getLong("id"), it.str("name"), it.str("description"), it.optLong("placeId"),
-            it.optLong("playing"), it.optLong("visits"), it.optLong("favorites"), it.strOrNull("thumb"), it.str("created")
+            it.optLong("playing"), it.optLong("visits"), it.optLong("favorites"), it.strOrNull("thumb"), it.str("created"),
+            it.str("source").ifEmpty { "event" }
         )
     }
 
@@ -94,6 +95,17 @@ object Api {
         val d = call("serverInfo", JSONObject().put("placeId", placeId).put("jobId", jobId)).getJSONObject("data")
         return if (d.optBoolean("found")) "${d.optInt("playing")}/${d.optInt("maxPlayers")} players" else null
     }
+
+    private fun parseTime(s: String): Long = runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrDefault(0L)
+
+    /** Scheduled events per universe. Universes whose request failed are simply absent from the result. */
+    suspend fun events(universes: List<Long>): Map<Long, List<GameEvent>> =
+        call("events", JSONObject().put("universes", JSONArray(universes)), quiet = true).getJSONArray("data").objs().associate { o ->
+            val u = o.getLong("universeId")
+            u to o.getJSONArray("events").objs().map {
+                GameEvent(it.str("id"), u, it.str("title"), it.str("desc").take(240), parseTime(it.str("start")), parseTime(it.str("end")), it.str("host"))
+            }
+        }
 
     suspend fun favorites(cookie: String, userId: Long): Set<Long> {
         val arr = call("favorites", JSONObject().put("cookie", cookie).put("userId", userId)).getJSONArray("data")

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -107,14 +108,14 @@ fun AppRoot() {
             else -> Scaffold(
                 containerColor = Rbx.Bg,
                 bottomBar = {
-                    NavigationBar(containerColor = Rbx.Surface) {
+                    NavigationBar(containerColor = Rbx.Surface, tonalElevation = 0.dp) {
                         TABS.forEachIndexed { i, (label, icon) ->
                             NavigationBarItem(
                                 selected = tab == i, onClick = { tab = i },
                                 icon = { Icon(icon, label) },
                                 label = { Text(label, fontSize = 10.sp, maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = Rbx.Card, selectedIconColor = Rbx.Text, selectedTextColor = Rbx.Text,
+                                    indicatorColor = Rbx.Blue.copy(alpha = 0.22f), selectedIconColor = Rbx.Text, selectedTextColor = Rbx.Text,
                                     unselectedIconColor = Rbx.Sub, unselectedTextColor = Rbx.Sub
                                 )
                             )
@@ -124,7 +125,8 @@ fun AppRoot() {
             ) { pad ->
                 Box(Modifier.padding(pad)) {
                     when (tab) {
-                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true }, onTimeline = { showTimeline = true }, onOpenGame = { selected = it })
+                        0 -> OverviewScreen(onLogin = { showLogin = true }, onHub = { showHub = true }, onTimeline = { showTimeline = true }, onOpenGame = { selected = it },
+                            onOpenPeople = { tab = 2 }, onOpenGames = { tab = 1 })
                         1 -> GamesScreen(onOpen = { Repo.markSeen(it.id); selected = it }, onHub = { showHub = true })
                         2 -> PeopleScreen(onAdd = { showAdd = true }, onLogin = { showLogin = true })
                         3 -> SettingsScreen(onLogin = { showLogin = true })

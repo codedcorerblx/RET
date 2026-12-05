@@ -44,6 +44,7 @@ object Repo {
     val zeroSince = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val history = MutableStateFlow<List<HistEntry>>(emptyList())
     val hub = MutableStateFlow(HubState())
+    val events = MutableStateFlow<Map<Long, List<GameEvent>>>(emptyMap())
     val update = MutableStateFlow<UpdateInfo?>(null)
     val updateMsg = MutableStateFlow<String?>(null)
     val overlayRunning = MutableStateFlow(false)
@@ -93,6 +94,7 @@ object Repo {
         completion.value = store.completion.mapValues { (it.value / 10000).toInt() to (it.value % 10000).toInt() }
         zeroSince.value = store.zeroSince
         history.value = store.history
+        events.value = store.eventsCache
         if (games.value.isEmpty()) games.value = store.gamesCache
     }
 
@@ -163,6 +165,7 @@ object Repo {
     suspend fun bootstrap() {
         if (cookie() != null) fetchMe()
         refreshGames()
+        scope.launch { refreshEvents(batch = 15) }
         loadAvatars()
         ensureService()
         ensureOverlay()
@@ -273,6 +276,44 @@ object Repo {
         } finally {
             gamesLoading.value = false
         }
+    }
+
+    // ---------- scheduled in-game events ----------
+
+    /**
+     * Refreshes scheduled events for the games whose data is stalest (busiest games first).
+     * One request per game, so this is deliberately slow: a handful per call, cached for 15 minutes.
+     */
+    suspend fun refreshEvents(batch: Int = 10, only: List<Long>? = null, force: Boolean = false) {
+        if (rateLimited()) return
+        val now = System.currentTimeMillis()
+        val at = store.eventsAt
+        val pool = only ?: games.value.sortedByDescending { it.playing }.map { it.id }
+        val todo = pool.filter { force || now - (at[it] ?: 0L) > 15 * 60_000L }.take(batch)
+        if (todo.isEmpty()) return
+        try {
+            val r = Api.events(todo)
+            val merged = events.value.toMutableMap()
+            val stamps = at.toMutableMap()
+            r.forEach { (u, l) -> merged[u] = l; stamps[u] = now }
+            events.value = merged
+            store.eventsCache = merged
+            store.eventsAt = stamps
+            ran("events")
+            d("events", "fetched ${r.size}/${todo.size} games, ${r.values.sumOf { it.size }} events")
+            updateWidget()
+        } catch (e: Exception) {
+            d("events", "refresh failed: ${e.message}")
+        }
+    }
+
+    /** Live and upcoming events across all tracked games: live first, then soonest. */
+    fun eventFeed(withinDays: Int = 14): List<Pair<Game, GameEvent>> {
+        val now = System.currentTimeMillis()
+        val byId = games.value.associateBy { it.id }
+        return events.value.flatMap { (gid, l) -> l.mapNotNull { e -> byId[gid]?.let { it to e } } }
+            .filter { (_, e) -> e.state(now) != 2 && e.startMs - now < withinDays * 86_400_000L }
+            .sortedWith(compareBy({ it.second.state(now) }, { it.second.startMs }))
     }
 
     private fun trackZero(g: List<Game>) {
@@ -526,7 +567,7 @@ object Repo {
     }
 
     /** Best places to play right now (see [Planner]). */
-    fun picks(): List<Pick> = Planner.rank(games.value, completion.value, presence.value, people.value, newGameIds.value, zeroSince.value)
+    fun picks(): List<Pick> = Planner.rank(games.value, completion.value, presence.value, people.value, newGameIds.value, events.value)
 
     private fun addHistory(userId: Long, kind: String, text: String) {
         val l = (history.value + HistEntry(userId, System.currentTimeMillis(), kind, text)).takeLast(1000)

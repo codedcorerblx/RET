@@ -2,7 +2,8 @@ package com.rbxevents.tracker
 
 data class Game(
     val id: Long, val name: String, val description: String, val placeId: Long,
-    val playing: Long, val visits: Long, val favorites: Long, val thumb: String?, val created: String = ""
+    val playing: Long, val visits: Long, val favorites: Long, val thumb: String?, val created: String = "",
+    val source: String = "event" // "event" = official event group, "live" = Live on Roblox group
 )
 data class GameRef(val id: Long, val name: String, val placeId: Long)
 data class Person(
@@ -60,3 +61,18 @@ const val RECOMMENDED_INTERVAL = 30
 const val HOT_MIN_INTERVAL = 1
 const val ENDED_BELOW_PLAYERS = 1000
 const val NEW_GAME_GRACE_MS = 2L * 3600 * 1000
+
+/** A scheduled in-game event from Roblox's virtual-events API. */
+data class GameEvent(
+    val id: String, val gameId: Long, val title: String, val desc: String,
+    val startMs: Long, val endMs: Long, val host: String
+) {
+    /** 0 = live now, 1 = upcoming, 2 = ended */
+    fun state(now: Long = System.currentTimeMillis()) = when { now < startMs -> 1; now > endMs -> 2; else -> 0 }
+}
+
+/** "5m", "3h", "2d" for a positive millisecond span. */
+fun spanLabel(ms: Long): String {
+    val m = ms / 60_000
+    return when { m < 1 -> "<1m"; m < 60 -> "${m}m"; m < 48 * 60 -> "${m / 60}h"; else -> "${m / 1440}d" }
+}
