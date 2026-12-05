@@ -142,7 +142,7 @@ class Store(ctx: Context) {
             val o = JSONObject(p.getString("evcache", "{}")!!)
             o.keys().asSequence().associate { k ->
                 k.toLong() to o.getJSONArray(k).objs().map {
-                    GameEvent(it.str("i"), k.toLong(), it.str("t"), it.str("d"), it.getLong("s"), it.getLong("e"), it.str("h"))
+                    GameEvent(it.str("i"), k.toLong(), it.str("t"), it.str("d"), it.getLong("s"), it.getLong("e"), it.str("h"), it.str("sb"), it.str("c"), it.strOrNull("th"))
                 }
             }
         }.getOrDefault(emptyMap())
@@ -150,7 +150,7 @@ class Store(ctx: Context) {
             val o = JSONObject()
             v.forEach { (k, l) ->
                 val a = JSONArray()
-                l.forEach { a.put(JSONObject().put("i", it.id).put("t", it.title).put("d", it.desc).put("s", it.startMs).put("e", it.endMs).put("h", it.host)) }
+                l.forEach { a.put(JSONObject().put("i", it.id).put("t", it.title).put("d", it.desc).put("s", it.startMs).put("e", it.endMs).put("h", it.host).put("sb", it.subtitle).put("c", it.category).put("th", it.thumb ?: "")) }
                 o.put(k.toString(), a)
             }
             p.edit().putString("evcache", o.toString()).apply()

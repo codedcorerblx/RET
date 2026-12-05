@@ -63,26 +63,29 @@ fun EventCard(g: Game, e: GameEvent, modifier: Modifier = Modifier, onClick: () 
     val now = System.currentTimeMillis()
     val st = e.state(now)
     Box(modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(20.dp)).background(Rbx.Card).clickable(onClick = onClick)) {
-        AsyncImage(model = g.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        AsyncImage(model = e.thumb ?: g.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000000), Color(0xF2000000)))))
         Pill(
             if (st == 0) "LIVE · ends in ${spanLabel(e.endMs - now)}" else "STARTS IN ${spanLabel(e.startMs - now).uppercase()}",
             if (st == 0) Rbx.Green else Color(0xCC000000), Modifier.align(Alignment.TopStart).padding(10.dp)
         )
+        e.kindLabel().takeIf { it.isNotEmpty() }?.let { Pill(it, Color(0xCC000000), Modifier.align(Alignment.TopEnd).padding(10.dp)) }
         Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
             Text(e.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(g.name, color = Color(0xFFD0D3D9), fontSize = 11.sp, maxLines = 1)
+            Text(listOf(e.subtitle, g.name).filter { it.isNotEmpty() }.joinToString(" · "), color = Color(0xFFD0D3D9), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 fun gameTag(g: Game, events: List<GameEvent>?, isNew: Boolean, ended: Boolean): Pair<String, Color>? {
     val now = System.currentTimeMillis()
-    val live = events?.any { it.state(now) == 0 } == true
+    val live = events?.any { it.state(now) == 0 && !it.isUpdate() } == true
+    val update = events?.any { it.state(now) == 0 && it.isUpdate() } == true
     val soon = events?.any { it.state(now) == 1 && it.startMs - now < 24 * 3600_000L } == true
     return when {
         live -> "LIVE EVENT" to Rbx.Green
         isNew -> "NEW" to Rbx.Blue
+        update -> "UPDATE" to Color(0xFF6D4AFF)
         soon -> "EVENT SOON" to Color(0xFFB7791F)
         ended -> "ENDED?" to Rbx.Offline
         else -> null

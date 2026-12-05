@@ -23,14 +23,17 @@ object Planner {
         if (g.playing == 0L && here.isEmpty()) score -= 15
         val now = System.currentTimeMillis()
         val evs = events[g.id].orEmpty().filter { it.state(now) != 2 }
-        val live = evs.firstOrNull { it.state(now) == 0 }
-        val soon = evs.firstOrNull { it.state(now) == 1 && it.startMs - now < 2 * 3600_000L }
+        val live = evs.firstOrNull { it.state(now) == 0 && !it.isUpdate() }
+        val soon = evs.firstOrNull { it.state(now) == 1 && !it.isUpdate() && it.startMs - now < 2 * 3600_000L }
+        val update = evs.any { it.state(now) == 0 && it.isUpdate() }
         if (live != null) score += 12 else if (soon != null) score += 6
+        if (update) score += 3
         val reasons = buildList {
             left?.let { add("$it badges left") }
             if (g.playing > 0) add("${fmtCount(g.playing)} playing")
             if (here.size == 1) add("${here[0].displayName} is there") else if (here.size > 1) add("${here.size} stars there")
             if (live != null) add("event live") else if (soon != null) add("event in ${spanLabel(soon.startMs - now)}")
+            if (update) add("update live")
             if (g.id in newIds) add("new")
         }
         val star = here.firstOrNull()?.let { pres[it.id]?.event }

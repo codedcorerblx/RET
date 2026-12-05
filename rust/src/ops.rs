@@ -619,6 +619,10 @@ fn events(a: &Value) -> R {
                                         "id": e["id"].as_str().map(|s| s.to_string()).unwrap_or_else(|| e["id"].to_string()),
                                         "title": e["displayTitle"].as_str().filter(|s| !s.is_empty()).or(e["title"].as_str()).unwrap_or(""),
                                         "desc": e["displayDescription"].as_str().filter(|s| !s.is_empty()).or(e["description"].as_str()).unwrap_or(""),
+                                        "subtitle": e["displaySubtitle"].as_str().filter(|s| !s.is_empty()).or(e["subtitle"].as_str()).unwrap_or(""),
+                                        "category": e["eventCategories"][0]["category"].as_str().unwrap_or(""),
+                                        "media": e["thumbnails"][0]["mediaId"].clone(),
+                                        "placeId": e["placeId"].clone(),
                                         "start": e["eventTime"]["startUtc"].as_str().unwrap_or(""),
                                         "end": e["eventTime"]["endUtc"].as_str().unwrap_or(""),
                                         "host": e["host"]["hostName"].as_str().unwrap_or(""),
@@ -643,9 +647,71 @@ fn events(a: &Value) -> R {
     if e.contains("429") {
         return Err(e); // let the app back off
     }
-    let r = results.into_inner().unwrap_or_default();
+    let mut r = results.into_inner().unwrap_or_default();
     if r.is_empty() && !e.is_empty() {
         return Err(e);
     }
+    // The API returns every event a game ever had. Only fetch banners for current/recent ones.
+    let now = now_secs();
+    let mut ids: Vec<u64> = vec![];
+    for u in r.iter() {
+        for ev in u["events"].as_array().into_iter().flatten() {
+            let recent = iso_epoch(ev["end"].as_str().unwrap_or("")).map(|t| t + 86_400 >= now).unwrap_or(false);
+            if let (true, Some(m)) = (recent, ev["media"].as_u64()) {
+                ids.push(m);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids.truncate(60);
+    if !ids.is_empty() {
+        let tm: HashMap<u64, String> = chunked(&ids, 30, |c| {
+            data_array(request(
+                "GET",
+                &format!(
+                    "https://thumbnails.roblox.com/v1/assets?assetIds={}&returnPolicy=PlaceHolder&size=768x432&format=Png&isCircular=false",
+                    join(c)
+                ),
+                None,
+                None,
+            ))
+        })
+        .iter()
+        .filter_map(|t| Some((t["targetId"].as_u64()?, t["imageUrl"].as_str()?.to_string())))
+        .collect();
+        for u in r.iter_mut() {
+            if let Some(arr) = u["events"].as_array_mut() {
+                for ev in arr.iter_mut() {
+                    if let Some(url) = ev["media"].as_u64().and_then(|m| tm.get(&m)) {
+                        ev["thumb"] = json!(url);
+                    }
+                }
+            }
+        }
+    }
     Ok(Value::Array(r))
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn days_from_civil(mut y: i64, m: i64, d: i64) -> i64 {
+    y -= (m <= 2) as i64;
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// "2026-03-28T17:00:26.625+00:00" -> epoch seconds (the API always sends UTC).
+fn iso_epoch(s: &str) -> Option<i64> {
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    Some(days_from_civil(n(0..4)?, n(5..7)?, n(8..10)?) * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?)
 }

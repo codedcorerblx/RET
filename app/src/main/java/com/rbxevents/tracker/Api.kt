@@ -102,9 +102,14 @@ object Api {
     suspend fun events(universes: List<Long>): Map<Long, List<GameEvent>> =
         call("events", JSONObject().put("universes", JSONArray(universes)), quiet = true).getJSONArray("data").objs().associate { o ->
             val u = o.getLong("universeId")
+            // the API lists every event a game ever had - keep only current, upcoming and the last day's
+            val keep = System.currentTimeMillis() - 24 * 3600_000L
             u to o.getJSONArray("events").objs().map {
-                GameEvent(it.str("id"), u, it.str("title"), it.str("desc").take(240), parseTime(it.str("start")), parseTime(it.str("end")), it.str("host"))
-            }
+                GameEvent(
+                    it.str("id"), u, it.str("title"), it.str("desc").take(280), parseTime(it.str("start")), parseTime(it.str("end")),
+                    it.str("host"), it.str("subtitle"), it.str("category"), it.strOrNull("thumb")
+                )
+            }.filter { it.endMs > keep }
         }
 
     suspend fun favorites(cookie: String, userId: Long): Set<Long> {

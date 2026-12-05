@@ -119,15 +119,27 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                 upcoming.forEach { e ->
                     val live = e.state(now) == 0
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Rbx.Surface).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (e.thumb != null) {
+                            AsyncImage(
+                                model = e.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.width(110.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(e.title.ifEmpty { "Event" }, fontWeight = FontWeight.ExtraBold)
+                            if (e.subtitle.isNotEmpty()) Text(e.subtitle, color = Rbx.Sub, fontSize = 13.sp)
                             Text(
                                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(e.startMs)),
                                 color = Rbx.Sub, fontSize = 12.sp
                             )
                             if (e.host.isNotEmpty()) Text("by ${e.host}", color = Rbx.Offline, fontSize = 11.sp)
+                            if (e.desc.isNotBlank()) Text(e.desc, color = Rbx.Offline, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
-                        Pill(if (live) "LIVE" else "IN ${spanLabel(e.startMs - now).uppercase()}", if (live) Rbx.Green else Rbx.Card, fg = if (live) Color.White else Rbx.Text)
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Pill(if (live) "LIVE" else "IN ${spanLabel(e.startMs - now).uppercase()}", if (live) Rbx.Green else Rbx.Card, fg = if (live) Color.White else Rbx.Text)
+                            e.kindLabel().takeIf { it.isNotEmpty() }?.let { Pill(it, Rbx.Card, fg = Rbx.Sub) }
+                        }
                     }
                 }
             }

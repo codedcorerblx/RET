@@ -65,7 +65,8 @@ const val NEW_GAME_GRACE_MS = 2L * 3600 * 1000
 /** A scheduled in-game event from Roblox's virtual-events API. */
 data class GameEvent(
     val id: String, val gameId: Long, val title: String, val desc: String,
-    val startMs: Long, val endMs: Long, val host: String
+    val startMs: Long, val endMs: Long, val host: String,
+    val subtitle: String = "", val category: String = "", val thumb: String? = null
 ) {
     /** 0 = live now, 1 = upcoming, 2 = ended */
     fun state(now: Long = System.currentTimeMillis()) = when { now < startMs -> 1; now > endMs -> 2; else -> 0 }
@@ -75,4 +76,13 @@ data class GameEvent(
 fun spanLabel(ms: Long): String {
     val m = ms / 60_000
     return when { m < 1 -> "<1m"; m < 60 -> "${m}m"; m < 48 * 60 -> "${m / 60}h"; else -> "${m / 1440}d" }
+}
+
+/** Update announcements ("newContent") run for days or weeks, so they're labelled differently from timed events. */
+fun GameEvent.isUpdate() = category == "newContent"
+
+fun GameEvent.kindLabel(): String = when (category) {
+    "" -> ""
+    "newContent" -> "UPDATE"
+    else -> category.replace(Regex("([a-z])([A-Z])"), "$1 $2").uppercase()
 }
