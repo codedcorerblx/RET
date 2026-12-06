@@ -1,4 +1,4 @@
-use crate::http::{enc, request, set_cookie};
+use crate::http::{enc, images, request, set_cookie, set_images};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -12,6 +12,7 @@ const GROUPS: [(u64, &str); 2] = [(4111519, "event"), (13997470, "live")];
 pub fn dispatch(op: &str, args: &str) -> String {
     let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
     set_cookie(s(&a, "cookie"));
+    set_images(a["images"].as_bool().unwrap_or(true));
     let r = match op {
         "games" => games(),
         "checkNew" => check_new(&a),
@@ -69,6 +70,9 @@ where
 }
 
 fn headshots(ids: &[u64]) -> HashMap<String, String> {
+    if !images() {
+        return HashMap::new();
+    }
     chunked(ids, 100, |c| {
         data_array(request(
             "GET",
@@ -160,6 +164,9 @@ fn games() -> R {
             })
         });
         let t = sc.spawn(|| {
+            if !images() {
+                return vec![];
+            }
             chunked(&ids, 100, |c| {
                 data_array(request(
                     "GET",
@@ -338,7 +345,7 @@ fn badges_for(u: u64, uid: Option<u64>, icons_wanted: bool) -> R {
     let ids: Vec<u64> = list.iter().filter_map(|b| b["id"].as_u64()).collect();
     let (icons, awarded) = thread::scope(|sc| {
         let i = sc.spawn(|| {
-            if !icons_wanted {
+            if !icons_wanted || !images() {
                 return vec![];
             }
             chunked(&ids, 100, |c| {
@@ -545,6 +552,9 @@ fn recent_badges(a: &Value) -> R {
 
 fn media(a: &Value) -> R {
     let u = a["universeId"].as_u64().ok_or("universeId missing")?;
+    if !images() {
+        return Ok(json!([]));
+    }
     let v = request(
         "GET",
         &format!("https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={u}&countPerUniverse=10&size=768x432&format=Png&isCircular=false"),
@@ -665,7 +675,7 @@ fn events(a: &Value) -> R {
     ids.sort_unstable();
     ids.dedup();
     ids.truncate(60);
-    if !ids.is_empty() {
+    if !ids.is_empty() && images() {
         let tm: HashMap<u64, String> = chunked(&ids, 30, |c| {
             data_array(request(
                 "GET",

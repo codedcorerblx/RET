@@ -29,8 +29,8 @@ data class LogLine(val t: Long, val tag: String, val msg: String)
 data class AppSettings(
     val notifyNewGames: Boolean = true,
     val notifyStars: Boolean = true,
-    val gamesInterval: Int = 60,
-    val presenceInterval: Int = 30,
+    val gamesInterval: Int = if (BuildConfig.LITE) 120 else 60,
+    val presenceInterval: Int = if (BuildConfig.LITE) 60 else 30,
     val quietEnabled: Boolean = false,
     val quietStart: Int = 23,
     val quietEnd: Int = 7,
@@ -43,6 +43,8 @@ data class AppSettings(
     val overlaySize: Int = 1,        // 0 small, 1 medium, 2 large
     val overlayOpacity: Int = 90,    // percent
     val overlayOnlyRoblox: Boolean = false,
+    val loadImages: Boolean = !BuildConfig.LITE,   // Lite only: images are off until you opt in
+    val updateChannel: Int = 0,                    // 0 stable, 1 beta
     // Autopilot
     val autoJoin: Boolean = false,           // master switch
     val autoJoinDelay: Int = 3,              // countdown seconds (cancellable)

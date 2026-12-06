@@ -92,7 +92,7 @@ fun Avatar(url: String?, size: Dp = 46.dp, status: Int? = null) {
         Modifier.size(size).then(if (ring != null) Modifier.border(2.5.dp, ring, CircleShape) else Modifier)
             .padding(if (ring != null) 4.dp else 0.dp)
     ) {
-        AsyncImage(
+        RImage(
             model = url?.ifEmpty { null }, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().clip(CircleShape).background(Rbx.Card)
         )

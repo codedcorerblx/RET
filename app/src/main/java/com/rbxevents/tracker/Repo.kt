@@ -165,7 +165,7 @@ object Repo {
     suspend fun bootstrap() {
         if (cookie() != null) fetchMe()
         refreshGames()
-        scope.launch { refreshEvents(batch = 15) }
+        scope.launch { refreshEvents(batch = if (BuildConfig.LITE) 6 else 15) }
         loadAvatars()
         ensureService()
         ensureOverlay()
@@ -197,7 +197,7 @@ object Repo {
     suspend fun checkUpdate(manual: Boolean) {
         if (!manual && System.currentTimeMillis() - store.lastUpdateCheck < 12 * 3600_000L) return
         updateMsg.value = if (manual) "Checking…" else null
-        Updater.check().onSuccess {
+        Updater.check(settings.value.updateChannel).onSuccess {
             store.lastUpdateCheck = System.currentTimeMillis()
             update.value = it
             updateMsg.value = if (it == null) "You're up to date." else "Build ${it.code} is available."
@@ -289,7 +289,7 @@ object Repo {
         val now = System.currentTimeMillis()
         val at = store.eventsAt
         val pool = only ?: games.value.sortedByDescending { it.playing }.map { it.id }
-        val todo = pool.filter { force || now - (at[it] ?: 0L) > 15 * 60_000L }.take(batch)
+        val todo = pool.filter { force || now - (at[it] ?: 0L) > (if (BuildConfig.LITE) 30 else 15) * 60_000L }.take(batch)
         if (todo.isEmpty()) return
         try {
             val r = Api.events(todo)

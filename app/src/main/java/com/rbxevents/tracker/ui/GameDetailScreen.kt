@@ -69,7 +69,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
         // ---- hero banner ----
         item {
             Box(Modifier.fillMaxWidth().height(280.dp)) {
-                AsyncImage(
+                RImage(
                     model = media.firstOrNull() ?: game.thumb, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().background(Rbx.Card)
                 )
@@ -120,7 +120,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                     val live = e.state(now) == 0
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Rbx.Surface).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (e.thumb != null) {
-                            AsyncImage(
+                            RImage(
                                 model = e.thumb, contentDescription = null, contentScale = ContentScale.Crop,
                                 modifier = Modifier.width(110.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)
                             )
@@ -155,7 +155,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
         if (media.isNotEmpty()) item {
             LazyRow(contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(media) { url ->
-                    AsyncImage(
+                    RImage(
                         model = url, contentDescription = null, contentScale = ContentScale.Crop,
                         modifier = Modifier.height(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)
                     )
@@ -223,7 +223,7 @@ fun GameDetailScreen(game: Game, onBack: () -> Unit, onLogin: () -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
+                RImage(
                     model = bd.icon, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Rbx.Card)
                 )

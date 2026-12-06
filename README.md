@@ -17,6 +17,12 @@ Local: `cd rust && cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --rel
 ## Features
 Overview (alerts, badge progress, play time, live stars) - Games (age, NEW / ENDED? tags, completion, offline cache, screenshots, per-game alerts) - Badge hub (missing badges by rarity, wishlist) - Stars & Admins (drag to reorder, pin, mute, activity-by-hour history, server size) - Settings (digest, quiet hours, smart polling, themes, backup) - Debug tab (service status, loop timings, rate-limit state, request log, test notifications) - home-screen widget and Quick Settings tile.
 
+## Editions
+- **Full** (`EventTracker.apk`, `v1.2.N`) - everything.
+- **Lite** (`EventTracker-LT.apk`, `v1.2.N-LT`, id `...tracker.lite`) - same features, lighter: no images until you opt in (Settings -> Lite data saver), plain lists, longer default intervals and event cache, on-demand badge scans, arm64 only. Installs next to Full.
+- Release channels: tag a commit `v1.2.3` for a **stable** release; every push to `main` is a **beta** pre-release. Settings -> About & updates picks the channel; each edition updates itself with its own APK.
+- Release builds are now shrunk with R8 (if a build ever crashes on startup, set `isMinifyEnabled = false` in `app/build.gradle.kts`).
+
 ## Games & events
 Tracks games from two groups: the official event group (4111519) and **Live on Roblox** (13997470). Every game also shows its scheduled in-game events (Roblox virtual-events API): a carousel on Home / Discover, per-game schedule, LIVE / EVENT SOON tags, and a ranking boost in *Next up*. Schedules are fetched slowly (a few games a minute, cached 15 min) to respect Roblox's rate limit.
 

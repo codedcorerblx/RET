@@ -32,7 +32,7 @@ fun GameTile(
 ) {
     Column(modifier.clickable(onClick = onClick)) {
         Box {
-            AsyncImage(
+            RImage(
                 model = g.thumb, contentDescription = g.name, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(Rbx.Card)
             )
@@ -63,7 +63,7 @@ fun EventCard(g: Game, e: GameEvent, modifier: Modifier = Modifier, onClick: () 
     val now = System.currentTimeMillis()
     val st = e.state(now)
     Box(modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(20.dp)).background(Rbx.Card).clickable(onClick = onClick)) {
-        AsyncImage(model = e.thumb ?: g.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        RImage(model = e.thumb ?: g.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000000), Color(0xF2000000)))))
         Pill(
             if (st == 0) "LIVE · ends in ${spanLabel(e.endMs - now)}" else "STARTS IN ${spanLabel(e.startMs - now).uppercase()}",
@@ -89,5 +89,26 @@ fun gameTag(g: Game, events: List<GameEvent>?, isNew: Boolean, ended: Boolean): 
         soon -> "EVENT SOON" to Color(0xFFB7791F)
         ended -> "ENDED?" to Rbx.Offline
         else -> null
+    }
+}
+
+/** Lite's text-only replacement for a game tile. */
+@Composable
+fun GameRow(g: Game, tag: Pair<String, Color>?, footnote: String?, fav: Boolean?, onFav: () -> Unit, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(g.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (tag != null) Pill(tag.first, tag.second)
+                }
+                Text(
+                    "${fmtCount(g.playing)} playing" + if (!footnote.isNullOrEmpty()) " · $footnote" else "",
+                    color = Rbx.Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (fav != null) Text(if (fav) "♥" else "♡", color = if (fav) Rbx.Red else Rbx.Offline, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onFav).padding(8.dp))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Rbx.Line))
     }
 }

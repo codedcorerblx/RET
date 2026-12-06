@@ -21,7 +21,24 @@ android {
         versionName = "1.2.$runNumber"
         // Baked in by CI so the in-app update check knows which repo to ask.
         buildConfigField("String", "GITHUB_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        // Full: everything, all CPU types.
+        create("full") {
+            dimension = "edition"
+            buildConfigField("boolean", "LITE", "false")
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        }
+        // Lite ("-LT"): data saver (no images by default), plain lists, arm64 only, installs next to Full.
+        create("lite") {
+            dimension = "edition"
+            applicationIdSuffix = ".lite"
+            versionNameSuffix = "-LT"
+            buildConfigField("boolean", "LITE", "true")
+            ndk { abiFilters += "arm64-v8a" }
+        }
     }
 
     signingConfigs {
@@ -37,7 +54,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Falls back to the debug key so CI artifacts are always installable.
             signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release")
             else signingConfigs.getByName("debug")

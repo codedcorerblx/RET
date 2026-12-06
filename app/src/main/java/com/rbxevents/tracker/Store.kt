@@ -10,8 +10,8 @@ class Store(ctx: Context) {
 
     fun settings() = AppSettings(
         notifyNewGames = p.getBoolean("nng", true), notifyStars = p.getBoolean("nst", true),
-        gamesInterval = p.getInt("gi", 60).coerceAtLeast(MIN_INTERVAL),
-        presenceInterval = p.getInt("pi", 30).coerceAtLeast(MIN_INTERVAL),
+        gamesInterval = p.getInt("gi", AppSettings().gamesInterval).coerceAtLeast(MIN_INTERVAL),
+        presenceInterval = p.getInt("pi", AppSettings().presenceInterval).coerceAtLeast(MIN_INTERVAL),
         quietEnabled = p.getBoolean("qe", false),
         quietStart = p.getInt("qs", 23).coerceIn(0, 23), quietEnd = p.getInt("qend", 7).coerceIn(0, 23),
         notifyBadges = p.getBoolean("nbd", true), digestMinutes = p.getInt("dg", 0).coerceAtLeast(0),
@@ -19,6 +19,7 @@ class Store(ctx: Context) {
         overlayEnabled = p.getBoolean("ov", false), overlaySize = p.getInt("os", 1).coerceIn(0, 2),
         overlayOpacity = p.getInt("oa", 90).coerceIn(30, 100), overlayOnlyRoblox = p.getBoolean("orb", false),
         overlayRadial = p.getBoolean("orad", true), overlaySlots = p.getString("oslots", DEFAULT_SLOTS) ?: DEFAULT_SLOTS,
+        loadImages = p.getBoolean("li", AppSettings().loadImages), updateChannel = p.getInt("uc", 0),
         autoJoin = p.getBoolean("aj", false), autoJoinDelay = p.getInt("ajd", 3).coerceIn(1, 10),
         autoJoinCooldownMin = p.getInt("ajc", 5).coerceIn(1, 120), autoJoinNewGames = p.getBoolean("ajn", false),
         autoJoinSkipIfBusy = p.getBoolean("ajs", true),
@@ -33,6 +34,7 @@ class Store(ctx: Context) {
             .putInt("tm", s.themeMode).putInt("ac", s.accent)
             .putBoolean("ov", s.overlayEnabled).putInt("os", s.overlaySize).putInt("oa", s.overlayOpacity)
             .putBoolean("orb", s.overlayOnlyRoblox).putBoolean("orad", s.overlayRadial).putString("oslots", s.overlaySlots)
+            .putBoolean("li", s.loadImages).putInt("uc", s.updateChannel)
             .putBoolean("aj", s.autoJoin).putInt("ajd", s.autoJoinDelay).putInt("ajc", s.autoJoinCooldownMin)
             .putBoolean("ajn", s.autoJoinNewGames).putBoolean("ajs", s.autoJoinSkipIfBusy).putInt("hw", s.hotWatchSeconds).apply()
     }

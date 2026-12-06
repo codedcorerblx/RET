@@ -36,7 +36,7 @@ fun NextUpCard(onOpen: (Game) -> Unit) {
 
     // Badge counts make the ranking much better, so scan once if we have nothing yet.
     LaunchedEffect(me?.id, games.size) {
-        if (me != null && games.isNotEmpty() && comp.isEmpty() && !hub.loading && hub.at == 0L) Repo.refreshHub()
+        if (!BuildConfig.LITE && me != null && games.isNotEmpty() && comp.isEmpty() && !hub.loading && hub.at == 0L) Repo.refreshHub()
     }
     if (picks.isEmpty()) return
     val pick = picks[skip % picks.size]
@@ -62,7 +62,7 @@ fun NextUpCard(onOpen: (Game) -> Unit) {
             }
         }
         Spacer(Modifier.width(12.dp))
-        AsyncImage(
+        RImage(
             model = pick.game.thumb, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.size(104.dp).clip(RoundedCornerShape(22.dp)).background(Rbx.Card)
         )

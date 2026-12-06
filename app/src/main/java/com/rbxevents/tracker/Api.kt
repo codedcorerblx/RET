@@ -17,6 +17,7 @@ object Api {
             if (Repo.rateLimited()) throw IOException("Roblox is busy - waiting ${Repo.rateLimitSeconds()}s before retrying")
             // Every request carries the session cookie (when logged in); Rust attaches it to all roblox.com calls.
             if (!args.has("cookie")) args.put("cookie", Repo.cookie() ?: "")
+            args.put("images", !BuildConfig.LITE || Repo.settings.value.loadImages)
             val t0 = System.currentTimeMillis()
             val out = JSONObject(NativeBridge.call(op, args.toString()))
             val ms = System.currentTimeMillis() - t0

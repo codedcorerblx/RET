@@ -3,6 +3,17 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static IMAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Lite edition can ask for no image URLs at all (saves several requests per refresh).
+pub fn set_images(on: bool) {
+    IMAGES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn images() -> bool {
+    IMAGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static CSRF: Mutex<String> = Mutex::new(String::new());
 /// Session cookie for the current call; attached to every request (all worker threads included).
 static COOKIE: Mutex<String> = Mutex::new(String::new());

@@ -59,6 +59,7 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
     val comp by Repo.completion.collectAsState()
     val events by Repo.events.collectAsState()
     val scope = rememberCoroutineScope()
+    val compact = imagesOff()
     var q by remember { mutableStateOf("") }
     var sort by remember { mutableIntStateOf(0) }
     var src by remember { mutableIntStateOf(0) } // 0 all, 1 event group, 2 Live on Roblox
@@ -113,7 +114,7 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
             Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) { Text(err ?: "No games found", color = Rbx.Sub) }
         }
         if (games.isNotEmpty()) LazyVerticalGrid(
-            GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            if (compact) GridCells.Fixed(1) else GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             if (feed.isNotEmpty() && q.isBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -131,11 +132,11 @@ fun GamesScreen(onOpen: (Game) -> Unit, onHub: () -> Unit) {
                     c?.let { add(if (it.first == it.second) "✓ all ${it.second} badges" else "${it.first}/${it.second} badges") }
                     ageLabel(g.created).takeIf { it.isNotEmpty() }?.let { add("added $it ago") }
                 }.joinToString(" · ")
-                GameTile(
-                    g, tag = gameTag(g, events[g.id], g.id in newIds, isEnded(g)), footnote = foot,
-                    fav = if (me != null) g.id in favs else null,
-                    onFav = { scope.launch { Repo.setFavorite(g.id, g.id !in favs) } }
-                ) { onOpen(g) }
+                val tag = gameTag(g, events[g.id], g.id in newIds, isEnded(g))
+                val favState = if (me != null) g.id in favs else null
+                val toggleFav = { scope.launch { Repo.setFavorite(g.id, g.id !in favs); Unit }; Unit }
+                if (compact) GameRow(g, tag, foot, favState, toggleFav) { onOpen(g) }
+                else GameTile(g, tag = tag, footnote = foot, fav = favState, onFav = toggleFav) { onOpen(g) }
             }
         }
     }

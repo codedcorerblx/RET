@@ -46,3 +46,9 @@ fun hasUsageAccess(ctx: Context): Boolean {
     else ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), ctx.packageName)
     return mode == android.app.AppOpsManager.MODE_ALLOWED
 }
+
+/** True when the other edition (Full / Lite) is installed too - both would poll Roblox and share its rate limit. */
+fun otherEditionInstalled(ctx: Context): Boolean {
+    val other = if (BuildConfig.LITE) "com.rbxevents.tracker" else "com.rbxevents.tracker.lite"
+    return runCatching { ctx.packageManager.getPackageInfo(other, 0) }.isSuccess
+}

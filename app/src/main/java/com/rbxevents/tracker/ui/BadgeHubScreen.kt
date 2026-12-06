@@ -36,7 +36,7 @@ fun BadgeHubScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     val scope = rememberCoroutineScope()
     var mode by remember { mutableIntStateOf(0) } // 0 rarest, 1 easiest, 2 by game, 3 wishlist
 
-    LaunchedEffect(me?.id) { if (me != null && hub.at == 0L && !hub.loading) Repo.refreshHub() }
+    LaunchedEffect(me?.id) { if (!BuildConfig.LITE && me != null && hub.at == 0L && !hub.loading) Repo.refreshHub() }
 
     val names = remember(games) { games.associate { it.id to it.name } }
     val total = hub.entries.size
@@ -70,6 +70,9 @@ fun BadgeHubScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                 Text("Checking badges for ${games.size} games…", color = Rbx.Sub, fontSize = 13.sp)
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             }
+        }
+        if (BuildConfig.LITE && hub.at == 0L && !hub.loading) {
+            Text("Lite edition: tap the refresh button to scan your badges (one request per game).", color = Rbx.Sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         hub.error?.let { Text(it, color = Rbx.Red, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
         if (total > 0) {

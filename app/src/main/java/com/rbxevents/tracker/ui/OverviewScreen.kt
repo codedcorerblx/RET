@@ -44,6 +44,7 @@ fun OverviewScreen(
     val events by Repo.events.collectAsState()
     val newIds by Repo.newGameIds.collectAsState()
     val ctx = LocalContext.current
+    val compact = imagesOff()
 
     val live = people.filter { pres[it.id]?.event != null }
     val onlineCount = people.count { pres[it.id]?.online == true }
@@ -120,7 +121,11 @@ fun OverviewScreen(
         // ---- new & trending ----
         if (newest.isNotEmpty()) {
             item { SectionHeader("New games", "See all", onOpenGames) }
-            item {
+            if (compact) items(newest.take(6), key = { "row-${it.id}" }) { g ->
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    GameRow(g, gameTag(g, events[g.id], g.id in newIds, isEnded(g)), if (g.source == "live") "Live on Roblox" else null, null, {}) { onOpenGame(g) }
+                }
+            } else item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(newest, key = { it.id }) { g ->
                         GameTile(

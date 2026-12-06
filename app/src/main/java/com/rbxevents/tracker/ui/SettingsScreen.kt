@@ -38,6 +38,7 @@ import com.rbxevents.tracker.RECOMMENDED_INTERVAL
 import com.rbxevents.tracker.OVERLAY_ACTIONS
 import com.rbxevents.tracker.parseSlots
 import com.rbxevents.tracker.canOverlay
+import com.rbxevents.tracker.otherEditionInstalled
 import com.rbxevents.tracker.hasUsageAccess
 import com.rbxevents.tracker.openUrl
 import com.rbxevents.tracker.Repo
@@ -259,6 +260,18 @@ fun SettingsScreen(onLogin: () -> Unit) {
             }
         }
 
+        if (BuildConfig.LITE) item {
+            RCard {
+                SectionTitle("Lite data saver")
+                SwitchRow("Load images (uses more data)", s.loadImages) { Repo.updateSettings(Repo.settings.value.copy(loadImages = it)) }
+                Text(
+                    "Lite skips thumbnails, banners and avatars, shows plain lists, checks less often and caches event schedules longer. " +
+                        "Badge scans only run when you ask. Turn images on if you want the full look.",
+                    color = Rbx.Sub, fontSize = 12.sp
+                )
+            }
+        }
+
         item {
             RCard {
                 SectionTitle("Autopilot")
@@ -363,6 +376,16 @@ fun SettingsScreen(onLogin: () -> Unit) {
             RCard {
                 SectionTitle("About & updates")
                 Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", color = Rbx.Sub, fontSize = 13.sp)
+                Text("Update channel", color = Rbx.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Stable", "Beta").forEachIndexed { i, l ->
+                        FilterChip(s.updateChannel == i, { Repo.updateSettings(Repo.settings.value.copy(updateChannel = i)) }, { Text(l) }, colors = chipColors())
+                    }
+                }
+                Text(if (s.updateChannel == 0) "Stable = tagged releases only." else "Beta = every build from main (may be rough).", color = Rbx.Offline, fontSize = 11.sp)
+                if (remember { otherEditionInstalled(ctx) }) {
+                    Text("Both the Full and Lite editions are installed. Each polls Roblox, so together they use twice the rate limit - turn alerts off in one of them.", color = Color(0xFFFFC928), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { scope.launch { Repo.checkUpdate(manual = true) } }) { Text("Check for updates") }
                     upd?.let { u -> Button(onClick = { openUrl(ctx, u.apkUrl ?: u.pageUrl) }) { Text("Download") } }

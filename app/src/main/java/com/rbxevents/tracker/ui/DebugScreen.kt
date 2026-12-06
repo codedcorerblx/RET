@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rbxevents.tracker.BuildConfig
 import com.rbxevents.tracker.Repo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,6 +62,7 @@ fun DebugScreen() {
                 SectionTitle("Status")
                 val rl = Repo.rateLimitSeconds().also { tick }
                 val lines = listOf(
+                    "Edition" to (if (BuildConfig.LITE) "Lite (-LT)" else "Full"),
                     "Monitor service" to (if (running) "running" else "stopped"),
                     "Auto-join" to (if (s.autoJoin) "ON (${people.count { it.autoJoin }} people, ${s.autoJoinDelay}s countdown)" else "off"),
                     "Hot watch" to hot,

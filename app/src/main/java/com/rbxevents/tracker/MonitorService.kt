@@ -70,7 +70,7 @@ class MonitorService : Service() {
         launch {
             delay(45_000)
             while (isActive) {
-                runCatching { Repo.refreshEvents(batch = 10) }
+                runCatching { Repo.refreshEvents(batch = if (BuildConfig.LITE) 4 else 10) }
                 delay(60_000)
             }
         }

@@ -56,25 +56,34 @@ jobs:
             echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
           fi
 
-      - name: Build APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Build APKs (Full + Lite)
+        run: gradle assembleFullRelease assembleLiteRelease --no-daemon --stacktrace
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk EventTracker.apk
+      - name: Name the APKs
+        run: |
+          cp app/build/outputs/apk/full/release/app-full-release.apk EventTracker.apk
+          cp app/build/outputs/apk/lite/release/app-lite-release.apk EventTracker-LT.apk
+          ls -l EventTracker*.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EventTracker-apk
-          path: EventTracker.apk
+          name: EventTracker-apks
+          path: |
+            EventTracker.apk
+            EventTracker-LT.apk
 
-      # Every push to main / tag publishes a release; the in-app updater reads "versionCode: N" from its body.
+      # Tag a commit "v1.2.3" -> STABLE release (what the Stable update channel sees).
+      # Every other push to main -> BETA pre-release. Each release body carries "versionCode: N" for the in-app updater.
       - name: Publish release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build {0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Beta build {0}', github.run_number) }}
           target_commitish: ${{ github.sha }}
           body: "versionCode: ${{ github.run_number }}"
-          make_latest: true
-          files: EventTracker.apk
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          files: |
+            EventTracker.apk
+            EventTracker-LT.apk
